@@ -1,0 +1,10 @@
+node_modules
+dist
+*.tsbuildinfo
+/lab/.next/
+/lab/next-env.d.ts
+.DS_Store
+
+# Local tool state, not part of the plugin
+.remember/
+.claude/

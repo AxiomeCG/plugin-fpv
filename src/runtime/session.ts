@@ -1,0 +1,195 @@
+import { copyVec3, type DroneProfile, FlightSim, type FlightWorld, type Sticks, type Vec3, vec3 } from '../flight'
+import type { RaceTracker } from '../race/race'
+import {
+  autoWiden,
+  type ControllerCalibration,
+  KeyboardSticks,
+  pollGamepad,
+  readSticks,
+  STICK_CHANNELS,
+  SwitchReader,
+} from '../input'
+
+export type Spawn = { position: Vec3; heading: number }
+export type InputSource = 'gamepad' | 'keyboard'
+
+/** Something in the scene the pilot can act on with E — the door ahead. */
+export type Interactable = {
+  /** What it is, for the HUD prompt ("Door 4"). */
+  label: string
+  /** What E would do to it ("open", "close"). */
+  verb: string
+  interact(): void
+}
+
+/**
+ * One flight: the sim plus everything between the pilot's hands and it.
+ * Framework-free so the lab sandbox and the Pascal plugin drive it the same
+ * way — call `frame(dt, world)` once per rendered frame and read `sim.state`.
+ */
+/**
+ * How the quad arms:
+ *   'auto'   — Liftoff style: it arms by itself whenever the throttle is down
+ *              and no crash is latched. Nothing to remember as a beginner.
+ *   'switch' — Betaflight style: an arm switch on the radio (OFF → ON edge),
+ *              or Space on the keyboard, with the throttle down.
+ */
+export type ArmMode = 'auto' | 'switch'
+
+/** How far a pad stick must move from its last reading to take control back from the keyboard. */
+const PAD_TAKEOVER = 0.06
+
+/**
+ * One flight: the sim plus everything between the pilot's hands and it.
+ * Framework-free so the lab sandbox and the Pascal plugin drive it the same
+ * way — call `frame(dt, world)` once per rendered frame and read `sim.state`.
+ *
+ * Radio and keyboard are both live: whichever was used last flies. Pressing a
+ * flight key hands control to the keyboard; moving a gimbal takes it back.
+ */
+export class FlightSession {
+  readonly sim: FlightSim
+  readonly keyboard = new KeyboardSticks()
+  readonly sticks: Sticks = { throttle: 0, roll: 0, pitch: 0, yaw: 0 }
+  source: InputSource = 'keyboard'
+  armMode: ArmMode = 'auto'
+  padIndex: number | null = null
+  /** Set by an angle-mode switch; null = no switch bound, the settings decide. */
+  switchMode: 'acro' | 'angle' | null = null
+  /** Barrel distortion the lens pass is rendering with (0 = none); the HUD matches it. */
+  lensK = 0
+  /** Lap timing when the map has a race course. */
+  race: RaceTracker | null = null
+  /** What E acts on right now; the host scene sets it every frame (null = nothing in reach). */
+  interactable: Interactable | null = null
+  private readonly lastPosition = vec3()
+
+  /** The saved calibration, as handed in — used to detect changes. */
+  private savedCalibration: ControllerCalibration | null = null
+  /** Working copy: "Auto" channels widen it in flight without touching the saved one. */
+  private calibration: ControllerCalibration | null = null
+  private readonly armSwitch = new SwitchReader(null)
+  private readonly modeSwitch = new SwitchReader(null)
+  private armWasOn = false
+  /** Set by `reset()`; the world gets its own reset on the next frame (it is only known there). */
+  private worldResetPending = false
+  private readonly raw = { axes: [] as number[], buttons: [] as number[] }
+  private readonly padSticks: Sticks = { throttle: 0, roll: 0, pitch: 0, yaw: 0 }
+  private readonly lastPad: Sticks = { throttle: 0, roll: 0, pitch: 0, yaw: 0 }
+
+  constructor(
+    profile: DroneProfile,
+    public spawn: Spawn = { position: vec3(0, 0.1, 0), heading: 0 },
+  ) {
+    this.sim = new FlightSim(profile)
+    this.reset()
+  }
+
+  setController(padIndex: number | null, calibration: ControllerCalibration | null): void {
+    if (padIndex === this.padIndex && calibration === this.savedCalibration) return
+    this.padIndex = padIndex
+    this.savedCalibration = calibration
+    this.calibration = calibration ? structuredClone(calibration) : null
+    this.armSwitch.binding = calibration?.arm ?? null
+    this.modeSwitch.binding = calibration?.angleMode ?? null
+    this.armSwitch.reset()
+    this.modeSwitch.reset()
+    // Never inherit "armed" across a controller change.
+    this.armWasOn = true
+    this.sim.setArmed(false)
+  }
+
+  /** Fresh start at the spawn: level, disarmed, full pack, broken glass back. */
+  reset(): void {
+    this.worldResetPending = true
+    this.race?.reset()
+    this.sim.reset(this.spawn.position, this.spawn.heading)
+    this.keyboard.sticks.throttle = 0
+    // A still-on arm switch must be cycled before the next arm, like a real FC.
+    this.armWasOn = true
+  }
+
+  /**
+   * Freeze the flight for a frame (a dialog is open, sticks are being moved
+   * for calibration): motors off, and the arm switch must be cycled after,
+   * so flipping it during calibration cannot arm on close.
+   */
+  hold(): void {
+    this.sim.setArmed(false)
+    if (this.sim.turtle) this.sim.stopTurtle()
+    this.armWasOn = true
+  }
+
+  /** Keyboard / UI arm toggle — switch mode only; auto mode arms by itself. */
+  toggleArm(): boolean {
+    if (this.armMode === 'auto') return this.sim.armed
+    return this.sim.setArmed(!this.sim.armed)
+  }
+
+  /** T: flip over (turtle mode), or cancel a flip in progress. */
+  /** E: act on whatever is in front of the drone. */
+  interact(): void {
+    this.interactable?.interact()
+  }
+
+  toggleTurtle(): boolean {
+    if (this.sim.turtle) {
+      this.sim.stopTurtle()
+      return false
+    }
+    return this.sim.startTurtle()
+  }
+
+  frame(dt: number, world: FlightWorld): void {
+    if (this.worldResetPending) {
+      this.worldResetPending = false
+      world.reset?.()
+    }
+    const raw = this.padIndex !== null && this.calibration ? pollGamepad(this.padIndex, this.raw) : null
+    const keys = this.keyboard.update(dt)
+
+    if (raw && this.calibration) {
+      for (const channel of STICK_CHANNELS) autoWiden(raw, this.calibration[channel])
+      readSticks(raw, this.calibration, this.padSticks)
+      const p = this.padSticks
+      const l = this.lastPad
+      const moved = Math.max(
+        Math.abs(p.throttle - l.throttle),
+        Math.abs(p.roll - l.roll),
+        Math.abs(p.pitch - l.pitch),
+        Math.abs(p.yaw - l.yaw),
+      )
+      if (this.keyboard.active) this.source = 'keyboard'
+      else if (moved > PAD_TAKEOVER || this.source !== 'keyboard') {
+        this.source = 'gamepad'
+        Object.assign(this.lastPad, p)
+      }
+      if (this.armMode === 'switch' && this.armSwitch.binding) {
+        const on = this.armSwitch.read(raw)
+        // Edges only, so Space on the keyboard is never overridden by a
+        // switch that simply sits in one position.
+        if (on && !this.armWasOn) this.sim.setArmed(true)
+        if (!on && this.armWasOn) this.sim.setArmed(false)
+        this.armWasOn = on
+      }
+      this.switchMode = this.modeSwitch.binding ? (this.modeSwitch.read(raw) ? 'angle' : 'acro') : null
+    } else {
+      this.source = 'keyboard'
+      this.switchMode = null
+    }
+
+    if (this.source === 'gamepad') {
+      Object.assign(this.sticks, this.padSticks)
+      // Keep the keyboard throttle where the radio left it: no jump on hand-over.
+      this.keyboard.sticks.throttle = this.padSticks.throttle
+    } else Object.assign(this.sticks, keys)
+
+    this.sim.setSticks(this.sticks)
+    if (this.armMode === 'auto' && !this.sim.armed && !this.sim.crash && !this.sim.turtle && this.sticks.throttle < 0.05) {
+      this.sim.setArmed(true)
+    }
+    copyVec3(this.lastPosition, this.sim.state.position)
+    this.sim.step(dt, world)
+    this.race?.update(this.lastPosition, this.sim.state.position, this.sim.time)
+  }
+}

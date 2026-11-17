@@ -1,0 +1,473 @@
+import { type CSSProperties, type RefObject, useEffect, useMemo, useRef, useState } from 'react'
+import { distortPoint } from '../camera/lens'
+import { lapClock } from '../race/race'
+import type { FlightSession } from '../runtime/session'
+import { activeTilt, useFpv } from '../store'
+import { heading, projectHorizon } from './horizon'
+import { useAnimationFrame } from './use-animation-frame'
+
+/** Betaflight's default low-battery warning, per cell under load. */
+const WARN_CELL = 3.5
+const LAND_CELL = 3.3
+
+const INK = '#ffffff'
+const MUTED = 'rgba(255,255,255,0.62)'
+const FAINT = 'rgba(255,255,255,0.28)'
+const ACCENT = '#6ef2d4'
+const AMBER = '#ffc857'
+const RED = '#ff5d5d'
+const FONT = 'Inter, "SF Pro Display", system-ui, -apple-system, "Segoe UI", sans-serif'
+
+const ROOT: CSSProperties = {
+  position: 'absolute',
+  inset: 0,
+  pointerEvents: 'none',
+  userSelect: 'none',
+  overflow: 'hidden',
+  color: INK,
+  fontFamily: FONT,
+  fontVariantNumeric: 'tabular-nums',
+}
+
+/** Translucent chip with the scene blurred behind it. */
+const glass = (u: number): CSSProperties => ({
+  position: 'absolute',
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8 * u,
+  padding: `${5 * u}px ${12 * u}px`,
+  borderRadius: 999,
+  background: 'rgba(14,16,20,0.34)',
+  border: '1px solid rgba(255,255,255,0.14)',
+  backdropFilter: 'blur(12px) saturate(140%)',
+  WebkitBackdropFilter: 'blur(12px) saturate(140%)',
+  boxShadow: '0 6px 24px rgba(0,0,0,0.22)',
+  whiteSpace: 'nowrap',
+})
+
+/** A vertical ribbon (speed / altitude): ticks every `minor`, labels every `major`. */
+function Tape(props: {
+  x: number
+  top: number
+  height: number
+  side: 'left' | 'right'
+  min: number
+  max: number
+  minor: number
+  major: number
+  pxPerUnit: number
+  label: string
+  unit: string
+  u: number
+  groupRef: RefObject<SVGGElement | null>
+  valueRef: RefObject<SVGTextElement | null>
+  /** Mask fading the graduations out at the ribbon ends. */
+  maskId: string
+}) {
+  const { x, top, height, side, u } = props
+  const dir = side === 'left' ? -1 : 1
+  const ticks = useMemo(() => {
+    const out: { v: number; major: boolean }[] = []
+    for (let v = props.min; v <= props.max + 1e-9; v += props.minor) out.push({ v: Math.round(v * 100) / 100, major: Math.abs(v / props.major - Math.round(v / props.major)) < 1e-6 })
+    return out
+  }, [props.min, props.max, props.minor, props.major])
+  const mid = top + height / 2
+  const boxW = 58 * u
+  const boxH = 26 * u
+  const boxX = side === 'left' ? x - boxW - 10 * u : x + 10 * u
+  return (
+    <g>
+      <text x={x} y={top - 12 * u} fontSize={10 * u} fill={MUTED} textAnchor="middle" letterSpacing={1.5 * u} fontWeight={600}>
+        {props.label} <tspan fontWeight={400}>{props.unit}</tspan>
+      </text>
+      <line x1={x} y1={top} x2={x} y2={top + height} stroke={FAINT} strokeWidth={1 * u} />
+      <g mask={`url(#${props.maskId})`}>
+        <g ref={props.groupRef}>
+          {ticks.map((t) => (
+            <g key={t.v} transform={`translate(0 ${-t.v * props.pxPerUnit})`}>
+              <line x1={x} y1={0} x2={x + dir * (t.major ? 9 : 5) * u} y2={0} stroke={t.major ? INK : MUTED} strokeWidth={1.2 * u} />
+              {t.major && (
+                <text x={x + dir * 14 * u} y={3.5 * u} fontSize={10 * u} fill={MUTED} textAnchor={side === 'left' ? 'end' : 'start'}>
+                  {t.v}
+                </text>
+              )}
+            </g>
+          ))}
+        </g>
+      </g>
+      {/* Pointer box with the live value */}
+      <g transform={`translate(0 ${mid})`}>
+        <rect x={boxX} y={-boxH / 2} width={boxW} height={boxH} rx={7 * u} fill="rgba(14,16,20,0.55)" stroke={ACCENT} strokeWidth={1.2 * u} />
+        <path
+          d={side === 'left' ? `M${boxX + boxW} ${-5 * u}l${6 * u} ${5 * u}l${-6 * u} ${5 * u}z` : `M${boxX} ${-5 * u}l${-6 * u} ${5 * u}l${6 * u} ${5 * u}z`}
+          fill={ACCENT}
+        />
+        <text ref={props.valueRef} x={boxX + boxW / 2} y={6 * u} fontSize={17 * u} fontWeight={600} fill={INK} textAnchor="middle" />
+      </g>
+    </g>
+  )
+}
+
+/**
+ * Flight HUD over the camera view. Information follows Liftoff's layout —
+ * mode and battery top-left, compass top-centre, speed and altitude, horizon,
+ * both gimbals, timer — in a quieter, modern skin: thin type, glass chips, a
+ * single accent colour for everything that moves, graduated side ribbons.
+ * Moving parts are written straight into the DOM each frame; React only
+ * renders on resize.
+ */
+export function FpvHud({ session }: { session: FlightSession }) {
+  const root = useRef<HTMLDivElement>(null)
+  const [size, setSize] = useState({ w: 800, h: 600 })
+  useEffect(() => {
+    const el = root.current
+    if (!el) return
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setSize({ w: entry.contentRect.width, h: entry.contentRect.height })
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
+  const { w, h } = size
+  const u = Math.max(0.6, Math.min(w, h) / 700)
+  const cx = w / 2
+  const cy = h / 2
+
+  // Compass: ±55° across the tape.
+  const tapeW = Math.min(0.34 * w, 420 * u)
+  const ppd = tapeW / 110
+  const compass = useMemo(() => {
+    const marks: { deg: number; x: number; kind: 'cardinal' | 'major' | 'minor'; label?: string }[] = []
+    const cardinals: Record<number, string> = { 0: 'N', 90: 'E', 180: 'S', 270: 'W' }
+    for (let d = -360; d <= 720; d += 5) {
+      const a = ((d % 360) + 360) % 360
+      const kind = cardinals[a] ? 'cardinal' : a % 15 === 0 ? 'major' : 'minor'
+      marks.push({ deg: d, x: d * ppd, kind, label: cardinals[a] ?? (a % 45 === 0 ? String(a) : undefined) })
+    }
+    return marks
+  }, [ppd])
+
+  const tapeTop = cy - 0.19 * h
+  const tapeH = 0.38 * h
+  const tapeGap = Math.min(0.26 * w, 300 * u)
+  const spdPx = tapeH / 60 // ±30 km/h visible
+  const altPx = tapeH / 16 // ±8 m visible
+
+  const refs = {
+    dot: useRef<HTMLSpanElement>(null),
+    mode: useRef<HTMLSpanElement>(null),
+    fuel: useRef<HTMLSpanElement>(null),
+    volt: useRef<HTMLSpanElement>(null),
+    timer: useRef<HTMLSpanElement>(null),
+    used: useRef<HTMLSpanElement>(null),
+    status: useRef<HTMLDivElement>(null),
+    race: useRef<HTMLDivElement>(null),
+    raceLap: useRef<HTMLSpanElement>(null),
+    raceTime: useRef<HTMLSpanElement>(null),
+    raceBest: useRef<HTMLSpanElement>(null),
+    raceGate: useRef<HTMLSpanElement>(null),
+    prompt: useRef<HTMLDivElement>(null),
+    promptText: useRef<HTMLSpanElement>(null),
+    compass: useRef<SVGGElement>(null),
+    headingText: useRef<SVGTextElement>(null),
+    horizon: useRef<SVGPathElement>(null),
+    symbol: useRef<SVGGElement>(null),
+    spdTape: useRef<SVGGElement>(null),
+    spd: useRef<SVGTextElement>(null),
+    altTape: useRef<SVGGElement>(null),
+    alt: useRef<SVGTextElement>(null),
+    left: useRef<SVGCircleElement>(null),
+    right: useRef<SVGCircleElement>(null),
+  }
+  const points = useRef<number[]>([])
+  const armedTime = useRef(0)
+  const clock = useRef(0)
+  const box = 62 * u
+
+  useAnimationFrame((dt) => {
+    const sim = session.sim
+    const s = sim.state
+    const settings = useFpv.getState()
+    clock.current += dt
+    if (sim.armed && !sim.turtle) armedTime.current += dt
+
+    const text = (el: { textContent: string | null } | null, value: string) => {
+      if (el && el.textContent !== value) el.textContent = value
+    }
+    const style = (el: HTMLElement | null, key: 'background' | 'color' | 'width' | 'display', value: string) => {
+      if (el && el.style[key] !== value) el.style[key] = value
+    }
+
+    // Mode chip with a status dot: mint armed, grey idle, amber turtle, red crash.
+    const chaseView = settings.view === 'chase'
+    const flightMode = sim.turtle ? 'TURTLE' : sim.mode === 'angle' ? 'LEVEL' : 'ACRO'
+    text(refs.mode.current, chaseView ? `${flightMode} · CHASE` : flightMode)
+    style(refs.dot.current, 'background', sim.crash ? RED : sim.turtle ? AMBER : sim.armed ? ACCENT : 'rgba(255,255,255,0.35)')
+
+    // Battery chip.
+    const battery = sim.battery
+    const cell = battery.cellVoltage
+    const tone = sim.batterySag && cell < LAND_CELL ? RED : sim.batterySag && cell < WARN_CELL ? AMBER : INK
+    text(refs.volt.current, `${battery.voltage.toFixed(battery.spec.cells > 1 ? 1 : 2)} V`)
+    style(refs.volt.current, 'color', tone)
+    style(refs.fuel.current, 'width', `${Math.max(0, Math.min(1, battery.soc)) * 100}%`)
+    style(refs.fuel.current, 'background', tone === INK ? ACCENT : tone)
+
+    const t = armedTime.current
+    text(refs.timer.current, `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`)
+    text(refs.used.current, `${Math.round(battery.used)} mAh`)
+
+    // Compass.
+    const hdg = heading(s.attitude)
+    refs.compass.current?.setAttribute('transform', `translate(${cx - hdg * ppd} 0)`)
+    text(refs.headingText.current, `${String(Math.round(hdg) % 360).padStart(3, '0')}°`)
+
+    // Ribbons.
+    const speed = Math.hypot(s.velocity.x, s.velocity.y, s.velocity.z) * 3.6
+    const alt = s.position.y
+    refs.spdTape.current?.setAttribute('transform', `translate(0 ${cy + speed * spdPx})`)
+    refs.altTape.current?.setAttribute('transform', `translate(0 ${cy + alt * altPx})`)
+    text(refs.spd.current, String(Math.round(speed)))
+    text(refs.alt.current, alt.toFixed(1))
+
+    // Horizon: small dots on the lens-bent projected horizon, centre left clear.
+    // It is the FPV camera's horizon: meaningless from the chase camera.
+    refs.symbol.current?.setAttribute('visibility', chaseView ? 'hidden' : 'visible')
+    const n = chaseView ? 0 : projectHorizon(s.attitude, activeTilt(settings), settings.fov, w, h, points.current, 80, 1.6)
+    const p = points.current
+    const lens = { x: 0, y: 0 }
+    const r = 1.5 * u
+    let d = ''
+    for (let i = 0; i < n; i++) {
+      lens.x = (p[2 * i]! - cx) / (w / 2)
+      lens.y = (p[2 * i + 1]! - cy) / (w / 2)
+      if (!distortPoint(lens, session.lensK)) continue
+      const x = cx + lens.x * (w / 2)
+      const y = cy + lens.y * (w / 2)
+      if (Math.abs(x - cx) < 0.08 * w || x < 0 || x > w || y < 0 || y > h) continue
+      d += `M${(x - r).toFixed(1)} ${y.toFixed(1)}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`
+    }
+    refs.horizon.current?.setAttribute('d', d)
+
+    // Status chip.
+    const status = sim.crash
+      ? `Crash · ${sim.crash.speed.toFixed(1)} m/s — R reset · T flip`
+      : sim.turtle
+        ? 'Turtle — flipping over'
+        : !sim.armed
+          ? session.armMode === 'auto'
+            ? 'Throttle down to arm'
+            : 'Disarmed — arm switch or Space'
+          : sim.batterySag && cell < LAND_CELL
+            ? 'Battery low — land now'
+            : ''
+    text(refs.status.current, status)
+    style(refs.status.current, 'display', status ? 'flex' : 'none')
+    style(refs.status.current, 'color', sim.crash || status.startsWith('Battery') ? RED : INK)
+
+    // Race chip.
+    const race = session.race
+    style(refs.race.current, 'display', race ? 'flex' : 'none')
+    if (race) {
+      text(refs.raceLap.current, race.lapStart === null ? 'START GATE' : `LAP ${race.lap + 1}`)
+      text(refs.raceTime.current, lapClock(race.current(sim.time)))
+      text(refs.raceBest.current, race.best === null ? 'BEST —' : `BEST ${lapClock(race.best)}`)
+      text(refs.raceGate.current, `GATE ${race.next === 0 ? race.gates.length : race.next}/${race.gates.length}`)
+    }
+
+    // What E would do: "open Door 4".
+    const target = session.interactable
+    style(refs.prompt.current, 'display', target ? 'flex' : 'none')
+    if (target) text(refs.promptText.current, `${target.verb} ${target.label}`)
+
+    const st = session.sticks
+    const reach = box / 2 - 8 * u
+    refs.left.current?.setAttribute('transform', `translate(${st.yaw * reach} ${-(st.throttle * 2 - 1) * reach})`)
+    refs.right.current?.setAttribute('transform', `translate(${st.roll * reach} ${-st.pitch * reach})`)
+  })
+
+  const edge = 0.035 * w
+  const shadow = 'drop-shadow(0 1px 2px rgba(0,0,0,0.55))'
+
+  return (
+    <div ref={root} style={ROOT} aria-hidden>
+      <svg width="100%" height="100%" viewBox={`0 0 ${w} ${h}`} style={{ position: 'absolute', inset: 0, filter: shadow, fontFamily: FONT }}>
+        <defs>
+          <linearGradient id="fpv-fade-x" x1="0" x2="1" y1="0" y2="0">
+            <stop offset="0" stopColor="#fff" stopOpacity="0" />
+            <stop offset="0.2" stopColor="#fff" stopOpacity="1" />
+            <stop offset="0.8" stopColor="#fff" stopOpacity="1" />
+            <stop offset="1" stopColor="#fff" stopOpacity="0" />
+          </linearGradient>
+          <linearGradient id="fpv-fade-y" x1="0" x2="0" y1="0" y2="1">
+            <stop offset="0" stopColor="#fff" stopOpacity="0" />
+            <stop offset="0.18" stopColor="#fff" stopOpacity="1" />
+            <stop offset="0.82" stopColor="#fff" stopOpacity="1" />
+            <stop offset="1" stopColor="#fff" stopOpacity="0" />
+          </linearGradient>
+          <mask id="fpv-compass-mask">
+            <rect x={cx - tapeW / 2} y={0} width={tapeW} height={0.14 * h} fill="url(#fpv-fade-x)" />
+          </mask>
+          <mask id="fpv-spd-mask">
+            <rect x={0} y={tapeTop} width={cx} height={tapeH} fill="url(#fpv-fade-y)" />
+          </mask>
+          <mask id="fpv-alt-mask">
+            <rect x={cx} y={tapeTop} width={cx} height={tapeH} fill="url(#fpv-fade-y)" />
+          </mask>
+        </defs>
+
+        {/* Compass */}
+        <g mask="url(#fpv-compass-mask)">
+          <g ref={refs.compass}>
+            {compass.map((m) => (
+              <g key={m.deg} transform={`translate(${m.x} ${0.06 * h})`}>
+                <line
+                  x1={0}
+                  y1={0}
+                  x2={0}
+                  y2={(m.kind === 'minor' ? 5 : 9) * u}
+                  stroke={m.kind === 'minor' ? MUTED : INK}
+                  strokeWidth={1.2 * u}
+                />
+                {m.label && (
+                  <text
+                    y={24 * u}
+                    fontSize={(m.kind === 'cardinal' ? 14 : 10) * u}
+                    fontWeight={m.kind === 'cardinal' ? 600 : 400}
+                    fill={m.kind === 'cardinal' ? INK : MUTED}
+                    textAnchor="middle"
+                  >
+                    {m.label}
+                  </text>
+                )}
+              </g>
+            ))}
+          </g>
+        </g>
+        <path d={`M${cx - 5 * u} ${0.06 * h - 8 * u}l${5 * u} ${6 * u}l${5 * u} ${-6 * u}z`} fill={ACCENT} />
+        <text ref={refs.headingText} x={cx} y={0.06 * h + 44 * u} fontSize={11 * u} fontWeight={500} fill={MUTED} textAnchor="middle" letterSpacing={1 * u} />
+
+        {/* Horizon */}
+        <path ref={refs.horizon} fill={ACCENT} fillOpacity={0.9} />
+
+        {/* Aircraft symbol */}
+        <g ref={refs.symbol} stroke={INK} strokeWidth={1.8 * u} fill="none" strokeLinecap="round">
+          <circle cx={cx} cy={cy} r={6 * u} />
+          <line x1={cx - 20 * u} y1={cy} x2={cx - 6 * u} y2={cy} />
+          <line x1={cx + 6 * u} y1={cy} x2={cx + 20 * u} y2={cy} />
+          <line x1={cx} y1={cy - 6 * u} x2={cx} y2={cy - 12 * u} />
+        </g>
+
+        {/* Ribbons */}
+        <Tape
+          x={cx - tapeGap}
+          top={tapeTop}
+          height={tapeH}
+          side="left"
+          min={0}
+          max={400}
+          minor={5}
+          major={10}
+          pxPerUnit={spdPx}
+          label="SPD"
+          unit="km/h"
+          u={u}
+          groupRef={refs.spdTape}
+          valueRef={refs.spd}
+          maskId="fpv-spd-mask"
+        />
+        <Tape
+          x={cx + tapeGap}
+          top={tapeTop}
+          height={tapeH}
+          side="right"
+          min={-20}
+          max={400}
+          minor={0.5}
+          major={2}
+          pxPerUnit={altPx}
+          label="ALT"
+          unit="m"
+          u={u}
+          groupRef={refs.altTape}
+          valueRef={refs.alt}
+          maskId="fpv-alt-mask"
+        />
+
+        {/* Gimbals */}
+        {[cx - box - 8 * u, cx + 8 * u].map((x, i) => (
+          <g key={i === 0 ? 'left' : 'right'} transform={`translate(${x} ${h - box - 20 * u})`}>
+            <rect width={box} height={box} rx={12 * u} fill="rgba(14,16,20,0.34)" stroke="rgba(255,255,255,0.14)" />
+            <line x1={box / 2} y1={8 * u} x2={box / 2} y2={box - 8 * u} stroke={FAINT} strokeWidth={1 * u} />
+            <line x1={8 * u} y1={box / 2} x2={box - 8 * u} y2={box / 2} stroke={FAINT} strokeWidth={1 * u} />
+            <circle ref={i === 0 ? refs.left : refs.right} cx={box / 2} cy={box / 2} r={5 * u} fill={ACCENT} />
+          </g>
+        ))}
+      </svg>
+
+      {/* Top-left: mode + battery, in one row so the mode chip can grow ("LEVEL · CHASE") */}
+      <div style={{ position: 'absolute', left: edge, top: 0.05 * h, display: 'flex', gap: 8 * u }}>
+        <div style={{ ...glass(u), position: 'relative', fontSize: 12 * u, fontWeight: 600, letterSpacing: '0.14em' }}>
+          <span ref={refs.dot} style={{ width: 7 * u, height: 7 * u, borderRadius: 999 }} />
+          <span ref={refs.mode} />
+        </div>
+        <div style={{ ...glass(u), position: 'relative', fontSize: 13 * u, fontWeight: 500 }}>
+          <span style={{ position: 'relative', width: 30 * u, height: 7 * u, borderRadius: 999, background: 'rgba(255,255,255,0.18)', overflow: 'hidden' }}>
+            <span ref={refs.fuel} style={{ position: 'absolute', inset: 0, right: 'auto', borderRadius: 999 }} />
+          </span>
+          <span ref={refs.volt} />
+        </div>
+      </div>
+
+      {/* Top-right: flight time + pack usage */}
+      <div style={{ ...glass(u), right: edge, top: 0.05 * h, fontSize: 13 * u, fontWeight: 500 }}>
+        <span ref={refs.timer} />
+        <span style={{ width: 1, height: 12 * u, background: FAINT }} />
+        <span ref={refs.used} style={{ color: MUTED }} />
+      </div>
+
+      {/* Race: lap, lap time, best, next gate */}
+      <div
+        ref={refs.race}
+        style={{ ...glass(u), left: '50%', top: 0.06 * h + 58 * u, transform: 'translateX(-50%)', fontSize: 13 * u, fontWeight: 500, display: 'none' }}
+      >
+        <span ref={refs.raceLap} style={{ letterSpacing: '0.12em', fontSize: 11 * u, color: ACCENT }} />
+        <span ref={refs.raceTime} style={{ fontSize: 16 * u, fontWeight: 600 }} />
+        <span style={{ width: 1, height: 12 * u, background: FAINT }} />
+        <span ref={refs.raceBest} style={{ color: MUTED }} />
+        <span style={{ width: 1, height: 12 * u, background: FAINT }} />
+        <span ref={refs.raceGate} style={{ color: MUTED }} />
+      </div>
+
+      {/* E prompt, above the gimbals */}
+      <div
+        ref={refs.prompt}
+        style={{ ...glass(u), left: '50%', bottom: box + 36 * u, transform: 'translateX(-50%)', fontSize: 13 * u, fontWeight: 500, display: 'none' }}
+      >
+        <span
+          style={{
+            display: 'grid',
+            placeItems: 'center',
+            width: 20 * u,
+            height: 20 * u,
+            borderRadius: 6 * u,
+            border: `1px solid ${FAINT}`,
+            color: ACCENT,
+            fontSize: 11 * u,
+            fontWeight: 700,
+          }}
+        >
+          E
+        </span>
+        <span ref={refs.promptText} style={{ textTransform: 'capitalize' }} />
+      </div>
+
+      {/* Status */}
+      <div
+        ref={refs.status}
+        style={{ ...glass(u), left: '50%', top: 0.27 * h, transform: 'translateX(-50%)', fontSize: 14 * u, fontWeight: 500, padding: `${7 * u}px ${16 * u}px` }}
+      />
+    </div>
+  )
+}
