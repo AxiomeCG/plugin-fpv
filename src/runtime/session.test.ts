@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { floorWorld } from '../collision/simple-worlds'
-import { vec3, WHOOP_65 } from '../flight'
+import { MINI_4_PRO, vec3, WHOOP_65 } from '../flight'
 import { standardGamepadCalibration } from '../input'
 import { FlightSession } from './session'
 
@@ -98,4 +98,52 @@ describe('radio + keyboard', () => {
     expect(s.toggleTurtle()).toBe(false)
     expect(s.sim.turtle).toBe(false)
   })
+})
+
+test('touch release retains throttle through keyboard and radio takeover', () => {
+  plugPad()
+  const s = new FlightSession(WHOOP_65)
+  s.setController(0, standardGamepadCalibration('pad'))
+  s.touch.setLeft(0, 0.6, true)
+  frame(s)
+  s.touch.setLeft(0, 0, false)
+  frame(s, 3)
+  expect(s.source).toBe('touch')
+  s.keyboard.keyDown('KeyA')
+  frame(s)
+  expect(s.source).toBe('keyboard')
+  expect(s.sticks.throttle).toBe(0.8)
+  s.keyboard.releaseAll()
+  pad.axes[2] = 0.7
+  frame(s)
+  expect(s.source).toBe('gamepad')
+})
+
+test('cinematic keys spring to hover, arm on climb and slew the gimbal', () => {
+  const s = new FlightSession(MINI_4_PRO)
+  frame(s)
+  expect(s.sim.armed).toBe(false)
+  expect(s.sticks.throttle).toBe(0.5)
+  s.keyboard.keyDown('KeyW')
+  s.keyboard.keyDown('KeyQ')
+  frame(s, 20)
+  expect(s.sim.armed).toBe(true)
+  expect(s.sim.gimbalPitch).toBeGreaterThan(25)
+  s.keyboard.releaseAll()
+  frame(s, 20)
+  expect(s.sticks.throttle).toBe(0.5)
+  s.sim.setProfile(WHOOP_65)
+  frame(s)
+  expect(s.sticks.throttle).toBe(0)
+  expect(s.touch.throttleSpring).toBe('held')
+})
+
+test('cinematic climb stick still arms even if FPV armMode is switch', () => {
+  const s = new FlightSession(MINI_4_PRO)
+  s.armMode = 'switch'
+  frame(s)
+  expect(s.sim.armed).toBe(false)
+  s.keyboard.keyDown('KeyW')
+  frame(s, 15)
+  expect(s.sim.armed).toBe(true)
 })

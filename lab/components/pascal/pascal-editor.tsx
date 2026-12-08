@@ -3,7 +3,19 @@
 import '@/lib/bootstrap'
 import { emitter, sceneRegistry, useScene } from '@pascal-app/core'
 import { Editor, type SceneGraph } from '@pascal-app/editor'
-import { activeProfile, FpvHud, listGamepads, PROFILES, useAutoController, useFpv } from '@pascal-app/plugin-fpv'
+import {
+  activeProfile,
+  CINEMATIC_PROFILES,
+  type CinematicMode,
+  ControllerDeck,
+  DroneHud,
+  FPV_PROFILES,
+  listGamepads,
+  useAutoController,
+  useFpv,
+  useMobileDeckMode,
+  useTouchEnabled,
+} from '@pascal-app/plugin-fpv'
 import { FPV_UI_ATTRIBUTE, IMMERSIVE_Z, PascalFlight, useFlight } from '@pascal-app/plugin-fpv/pascal'
 import { useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
@@ -79,9 +91,10 @@ function FlyButton({ map }: { map: PascalMap }) {
   const error = useFlight((s) => s.error)
   const settings = useFpv()
   const profile = activeProfile(settings)
+  const cinematic = profile.category === 'cinematic'
   const pad = settings.padIndex !== null ? listGamepads().find((p) => p.index === settings.padIndex) : undefined
   return (
-    <div className="fixed bottom-5 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-2xl border border-border bg-sidebar/90 p-2 shadow-lg backdrop-blur">
+    <div className="fixed bottom-5 left-1/2 z-50 flex max-w-[calc(100vw-16px)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-2xl border border-border bg-sidebar/90 p-2 shadow-lg backdrop-blur">
       <select
         aria-label="Map"
         title={map.credit ? `${map.description}\n\n${map.credit}` : map.description}
@@ -107,28 +120,50 @@ function FlyButton({ map }: { map: PascalMap }) {
         value={profile.id}
         onChange={(e) => settings.setProfile(e.currentTarget.value)}
       >
-        {PROFILES.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.label}
-          </option>
-        ))}
+        <optgroup label="FPV Drones">
+          {FPV_PROFILES.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.label}
+            </option>
+          ))}
+        </optgroup>
+        <optgroup label="Cinematic Drones">
+          {CINEMATIC_PROFILES.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.label}
+            </option>
+          ))}
+        </optgroup>
       </select>
-      <select
-        aria-label="Flight mode"
-        className="h-9 rounded-lg border border-border bg-background px-2 text-xs"
-        value={settings.mode}
-        onChange={(e) => settings.setMode(e.currentTarget.value as 'angle' | 'acro')}
-      >
-        <option value="angle">Level (self-level)</option>
-        <option value="acro">Acro (rate)</option>
-      </select>
+      {cinematic ? (
+        <select
+          aria-label="Cinematic flight mode"
+          className="h-9 rounded-lg border border-border bg-background px-2 text-xs"
+          value={settings.cinematicMode}
+          onChange={(e) => settings.setCinematicMode(e.currentTarget.value as CinematicMode)}
+        >
+          <option value="cine">Cine (6 m/s)</option>
+          <option value="normal">Normal (12 m/s)</option>
+          <option value="sport">Sport (16 m/s)</option>
+        </select>
+      ) : (
+        <select
+          aria-label="Flight mode"
+          className="h-9 rounded-lg border border-border bg-background px-2 text-xs"
+          value={settings.mode}
+          onChange={(e) => settings.setMode(e.currentTarget.value as 'angle' | 'acro')}
+        >
+          <option value="angle">Level (self-level)</option>
+          <option value="acro">Acro (rate)</option>
+        </select>
+      )}
       <select
         aria-label="View"
         className="h-9 rounded-lg border border-border bg-background px-2 text-xs"
         value={settings.view}
         onChange={(e) => settings.setView(e.currentTarget.value as 'fpv' | 'chase')}
       >
-        <option value="fpv">FPV view</option>
+        <option value="fpv">{cinematic ? 'Camera view' : 'FPV view'}</option>
         <option value="chase">3rd person (V)</option>
       </select>
       <button
@@ -142,7 +177,7 @@ function FlyButton({ map }: { map: PascalMap }) {
         Fly from here
       </button>
       <span className="max-w-40 truncate px-1 text-muted-foreground text-xs" title={pad?.id}>
-        {pad ? `🎮 ${pad.id}` : 'Keyboard'}
+        {pad ? `🎮 ${pad.id}` : 'Keyboard / Touch'}
       </span>
       <a className="px-2 text-muted-foreground text-xs underline underline-offset-2 hover:text-foreground" href="/sandbox">
         Settings & calibration
@@ -159,14 +194,56 @@ function FlyButton({ map }: { map: PascalMap }) {
 function FlightOverlay() {
   const session = useFlight((s) => s.session)
   const land = useFlight((s) => s.land)
+  const touchActive = useTouchEnabled()
+  const isDeck = useMobileDeckMode(touchActive)
+
+  if (isDeck) {
+    return (
+      // Above the immersed canvas, which is raised to IMMERSIVE_Z (and sized to 54dvh in deck mode).
+      <div className="pointer-events-none fixed inset-0 flex h-dvh w-screen flex-col" style={{ zIndex: IMMERSIVE_Z + 1 }}>
+        <div className="relative h-[54dvh] w-full shrink-0 overflow-hidden">
+          {session ? (
+            <DroneHud session={session} deckMode />
+          ) : (
+            <p className="absolute top-1/2 w-full -translate-y-1/2 text-center text-sm text-white">Building the flight world…</p>
+          )}
+        </div>
+        <div className="pointer-events-auto min-h-0 w-full flex-1">
+          {session ? (
+            <ControllerDeck session={session} onExit={land} />
+          ) : (
+            <div {...UI} className="flex h-full w-full items-center justify-center bg-[#111318]">
+              <button
+                type="button"
+                {...UI}
+                className="rounded-full border border-white/20 bg-black/50 px-4 py-2 text-white text-xs"
+                onClick={land}
+              >
+                Land · Esc
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    )
+  }
+
   return (
     // Above the immersed canvas, which is raised to IMMERSIVE_Z.
     <div className="pointer-events-none fixed inset-0" style={{ zIndex: IMMERSIVE_Z + 1 }}>
-      {session ? <FpvHud session={session} /> : <p className="absolute top-1/2 w-full text-center text-sm text-white">Building the flight world…</p>}
+      {session ? (
+        <DroneHud session={session} deckMode={false} />
+      ) : (
+        <p className="absolute top-1/2 w-full text-center text-sm text-white">Building the flight world…</p>
+      )}
       <button
         type="button"
         {...UI}
-        className="pointer-events-auto absolute right-4 bottom-4 rounded-full border border-white/20 bg-black/40 px-4 py-2 text-white text-xs backdrop-blur hover:bg-black/60"
+        className={
+          touchActive
+            ? 'pointer-events-auto absolute top-14 right-3 rounded-full border border-white/20 bg-black/45 px-3.5 py-1.5 text-white text-xs backdrop-blur hover:bg-black/65'
+            : 'pointer-events-auto absolute right-4 bottom-4 rounded-full border border-white/20 bg-black/40 px-4 py-2 text-white text-xs backdrop-blur hover:bg-black/60'
+        }
         onClick={land}
       >
         Land · Esc

@@ -4,6 +4,7 @@ import {
   autoWiden,
   type ControllerCalibration,
   KeyboardSticks,
+  TouchSticks,
   pollGamepad,
   readSticks,
   STICK_CHANNELS,
@@ -11,7 +12,7 @@ import {
 } from '../input'
 
 export type Spawn = { position: Vec3; heading: number }
-export type InputSource = 'gamepad' | 'keyboard'
+export type InputSource = 'gamepad' | 'keyboard' | 'touch'
 
 /** Something in the scene the pilot can act on with E — the door ahead. */
 export type Interactable = {
@@ -49,6 +50,9 @@ const PAD_TAKEOVER = 0.06
  */
 export class FlightSession {
   readonly sim: FlightSim
+  readonly touch = new TouchSticks()
+  private cinematicInput = false
+  private fpvSpring: 'held' | 'center' = 'held'
   readonly keyboard = new KeyboardSticks()
   readonly sticks: Sticks = { throttle: 0, roll: 0, pitch: 0, yaw: 0 }
   source: InputSource = 'keyboard'
@@ -104,7 +108,7 @@ export class FlightSession {
     this.worldResetPending = true
     this.race?.reset()
     this.sim.reset(this.spawn.position, this.spawn.heading)
-    this.keyboard.sticks.throttle = 0
+    this.resetInput()
     // A still-on arm switch must be cycled before the next arm, like a real FC.
     this.armWasOn = true
   }
@@ -140,12 +144,26 @@ export class FlightSession {
     return this.sim.startTurtle()
   }
 
+  private resetInput(): void {
+    if (!this.cinematicInput) this.fpvSpring = this.touch.throttleSpring
+    this.cinematicInput = this.sim.profile.category === 'cinematic'
+    this.keyboard.springThrottle = this.cinematicInput
+    this.touch.throttleSpring = this.cinematicInput ? 'center' : this.fpvSpring
+    this.touch.reset(this.cinematicInput)
+    this.keyboard.sticks.throttle = this.cinematicInput ? 0.5 : 0
+    Object.assign(this.sticks, this.keyboard.sticks)
+  }
+
   frame(dt: number, world: FlightWorld): void {
     if (this.worldResetPending) {
       this.worldResetPending = false
       world.reset?.()
     }
     const raw = this.padIndex !== null && this.calibration ? pollGamepad(this.padIndex, this.raw) : null
+    if (this.cinematicInput !== (this.sim.profile.category === 'cinematic')) this.resetInput()
+    const touchMoved = this.touch.consumeMoved()
+    if (this.keyboard.active) this.source = 'keyboard'
+    else if (this.touch.active || touchMoved) this.source = 'touch'
     const keys = this.keyboard.update(dt)
 
     if (raw && this.calibration) {
@@ -159,11 +177,8 @@ export class FlightSession {
         Math.abs(p.pitch - l.pitch),
         Math.abs(p.yaw - l.yaw),
       )
-      if (this.keyboard.active) this.source = 'keyboard'
-      else if (moved > PAD_TAKEOVER || this.source !== 'keyboard') {
-        this.source = 'gamepad'
-        Object.assign(this.lastPad, p)
-      }
+      if (!this.keyboard.active && !this.touch.active && !touchMoved && moved > PAD_TAKEOVER) this.source = 'gamepad'
+      if (moved > PAD_TAKEOVER || this.source === 'gamepad') Object.assign(this.lastPad, p)
       if (this.armMode === 'switch' && this.armSwitch.binding) {
         const on = this.armSwitch.read(raw)
         // Edges only, so Space on the keyboard is never overridden by a
@@ -174,7 +189,7 @@ export class FlightSession {
       }
       this.switchMode = this.modeSwitch.binding ? (this.modeSwitch.read(raw) ? 'angle' : 'acro') : null
     } else {
-      this.source = 'keyboard'
+      if (this.source === 'gamepad') this.source = 'keyboard'
       this.switchMode = null
     }
 
@@ -182,10 +197,24 @@ export class FlightSession {
       Object.assign(this.sticks, this.padSticks)
       // Keep the keyboard throttle where the radio left it: no jump on hand-over.
       this.keyboard.sticks.throttle = this.padSticks.throttle
+    } else if (this.source === 'touch') {
+      Object.assign(this.sticks, this.touch.sticks)
+      this.keyboard.sticks.throttle = this.sticks.throttle
     } else Object.assign(this.sticks, keys)
 
+    if (this.cinematicInput) {
+      const rate = raw && this.source === 'gamepad' && !this.keyboard.gimbalRate
+        ? (raw.buttons[5] ?? 0) - (raw.buttons[4] ?? 0) : this.keyboard.gimbalRate
+      this.sim.nudgeGimbal(rate, dt)
+    }
+
     this.sim.setSticks(this.sticks)
-    if (this.armMode === 'auto' && !this.sim.armed && !this.sim.crash && !this.sim.turtle && this.sticks.throttle < 0.05) {
+    if (
+      !this.sim.armed &&
+      !this.sim.crash &&
+      !this.sim.turtle &&
+      (this.sim.mode === 'gps' ? this.sticks.throttle > 0.56 : this.armMode === 'auto' && this.sticks.throttle < 0.05)
+    ) {
       this.sim.setArmed(true)
     }
     copyVec3(this.lastPosition, this.sim.state.position)

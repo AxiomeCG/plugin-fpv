@@ -7,6 +7,7 @@ import { Box3, type Mesh, type PerspectiveCamera, Vector3 } from 'three'
 import { type Vec3, vec3 } from '../flight'
 import { DroneModel } from '../fx/drone-model'
 import { GlassShards } from '../fx/glass-shards'
+import { useMobileDeckMode, useTouchEnabled } from '../hud/touch-controls'
 import { useFlightKeys, useFlightLoop } from '../runtime/flight-loop'
 import { FlightSession } from '../runtime/session'
 import { activeProfile, glassBreakSpeed, useFpv } from '../store'
@@ -24,9 +25,9 @@ type Ready = { session: FlightSession; scene: SceneWorld }
  * viewer scene (a host's `viewerSceneSlot`, or the plugin's viewer
  * presentation); it renders nothing until `useFlight().takeOff()`.
  */
-export function PascalFlight() {
+export function PascalFlight({ modelBaseUrl }: { modelBaseUrl?: string } = {}) {
   const phase = useFlight((s) => s.phase)
-  return phase === 'flying' ? <ActiveFlight /> : null
+  return phase === 'flying' ? <ActiveFlight modelBaseUrl={modelBaseUrl} /> : null
 }
 
 /** Record-and-undo list for every host setting a flight changes. */
@@ -72,10 +73,24 @@ function prepareHost(restore: Restore): void {
 function starvePointer(restore: Restore): void {
   const swallow = (e: Event) => {
     if (e.target instanceof Element && e.target.closest(`[${FPV_UI_ATTRIBUTE}]`)) return
-    e.stopImmediatePropagation()
+    // Allow our own window-capture wheel listener (gimbal pitch) while still stopping canvas/editor below window.
+    if (e.type === 'wheel') e.stopPropagation()
+    else e.stopImmediatePropagation()
     if (e.cancelable) e.preventDefault()
   }
-  const types = ['pointerdown', 'pointermove', 'pointerup', 'click', 'dblclick', 'contextmenu', 'wheel'] as const
+  const types = [
+    'pointerdown',
+    'pointermove',
+    'pointerup',
+    'touchstart',
+    'touchmove',
+    'touchend',
+    'touchcancel',
+    'click',
+    'dblclick',
+    'contextmenu',
+    'wheel',
+  ] as const
   for (const type of types) window.addEventListener(type, swallow, { capture: true, passive: false })
   restore.push(() => {
     for (const type of types) window.removeEventListener(type, swallow, { capture: true })
@@ -112,12 +127,14 @@ function immerse(canvas: HTMLCanvasElement, restore: Restore): void {
   })
 }
 
-function ActiveFlight() {
+function ActiveFlight({ modelBaseUrl }: { modelBaseUrl?: string }) {
   // Read through `get()`: going fullscreen resizes the viewer, which can hand
   // R3F a new camera or controls object. Depending on them would tear the
   // flight down and set it up again on every resize.
   const get = useThree((s) => s.get)
   const [ready, setReady] = useState<Ready | null>(null)
+  const touchActive = useTouchEnabled()
+  const deckMode = useMobileDeckMode(touchActive)
 
   useLayoutEffect(() => {
     const trace = (msg: string) => process.env.NODE_ENV !== 'production' && console.info(`[fpv] ${msg}`)
@@ -195,10 +212,38 @@ function ActiveFlight() {
     }
   }, [get])
 
-  return ready ? <FlightLoop ready={ready} /> : null
+  // Split viewport cleanly into top 54dvh monitor when portrait NDS ControllerDeck is active.
+  useLayoutEffect(() => {
+    const wrapper = get().gl.domElement.parentElement?.parentElement
+    if (!wrapper) return
+    if (deckMode) {
+      Object.assign(wrapper.style, {
+        position: 'fixed',
+        top: '0',
+        left: '0',
+        right: '0',
+        bottom: 'auto',
+        width: '100vw',
+        height: '54dvh',
+      })
+    } else {
+      Object.assign(wrapper.style, {
+        position: 'fixed',
+        top: '0',
+        left: '0',
+        right: '0',
+        bottom: '0',
+        width: '100vw',
+        height: '100vh',
+      })
+    }
+    window.dispatchEvent(new Event('resize'))
+  }, [get, deckMode])
+
+  return ready ? <FlightLoop ready={ready} modelBaseUrl={modelBaseUrl} /> : null
 }
 
-function FlightLoop({ ready }: { ready: Ready }) {
+function FlightLoop({ ready, modelBaseUrl }: { ready: Ready; modelBaseUrl?: string }) {
   const land = useFlight((s) => s.land)
   useFlightKeys(ready.session, { exclusive: true, onExit: land })
   // Doors first: the sim then steps against leaves where the viewer draws them.
@@ -214,7 +259,7 @@ function FlightLoop({ ready }: { ready: Ready }) {
     <>
       <FrameBooster />
       <GlassShards />
-      <DroneModel session={ready.session} />
+      <DroneModel session={ready.session} modelBaseUrl={modelBaseUrl} />
     </>
   )
 }

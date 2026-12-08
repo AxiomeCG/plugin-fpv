@@ -28,6 +28,7 @@ uniform float k;
 uniform float aspect;
 uniform float blur;
 uniform float chroma;
+uniform float vignetteStrength;
 uniform vec2 texel;
 varying vec2 vUv;
 
@@ -53,7 +54,7 @@ void main() {
   }
   col /= 8.0;
 
-  float vignette = mix(0.6, 1.0, smoothstep(1.3, 0.5, sqrt(r2)));
+  float vignette = mix(1.0, mix(0.6, 1.0, smoothstep(1.3, 0.5, sqrt(r2))), vignetteStrength);
   gl_FragColor = vec4(col * vignette * inside, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -84,6 +85,7 @@ export function FisheyePass({ session }: { session: FlightSession }) {
         aspect: { value: 1 },
         blur: { value: 0 },
         chroma: { value: 0.004 },
+        vignetteStrength: { value: 1 },
         texel: { value: new Vector2(1, 1) },
       },
       depthTest: false,
@@ -120,13 +122,17 @@ export function FisheyePass({ session }: { session: FlightSession }) {
 
   useFrame(({ scene, camera }) => {
     const { fisheye, motionBlur, view } = useFpv.getState()
+    const isFpv = session.sim.profile.category === 'fpv'
+    const activeLens = view === 'fpv' && isFpv
     const v = session.sim.state.velocity
     const speed = Math.hypot(v.x, v.y, v.z)
-    // The lens belongs to the FPV camera; the chase view is a plain lens.
-    const k = view === 'fpv' ? fisheye : 0
+    // The barrel lens belongs to FPV cameras only; chase and cinematic cameras are rectilinear.
+    const k = activeLens ? fisheye : 0
     session.lensK = k
     material.uniforms.k!.value = k
-    material.uniforms.blur!.value = view === 'fpv' && motionBlur ? Math.min(1, Math.max(0, (speed - 4) / 30)) * 0.07 : 0
+    material.uniforms.blur!.value = activeLens && motionBlur ? Math.min(1, Math.max(0, (speed - 4) / 30)) * 0.07 : 0
+    material.uniforms.chroma!.value = activeLens ? 0.004 : 0
+    material.uniforms.vignetteStrength!.value = activeLens ? 1 : 0
     gl.setRenderTarget(target)
     gl.render(scene, camera)
     gl.setRenderTarget(null)

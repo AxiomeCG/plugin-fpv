@@ -51,10 +51,10 @@ export const WHOOP_65: DroneProfile = {
   mass: 0.026,
   inertia: { x: 1.1e-5, y: 2.0e-5, z: 1.1e-5 },
   motors: WHOOP_MOTORS,
-  maxThrustPerMotor: (0.026 * 9.81 * 3) / 4,
+  maxThrustPerMotor: (0.026 * 9.81 * 3.3) / 4,
   torqueToThrust: 0.008,
   propRadius: 0.0155,
-  propPitchSpeed: 22,
+  propPitchSpeed: 24,
   motorTauUp: 0.018,
   motorTauDown: 0.03,
   motorIdle: 0.05,
@@ -67,6 +67,8 @@ export const WHOOP_65: DroneProfile = {
   friction: 0.4,
   crashSpeed: 8,
   cameraTilt: 15,
+  category: 'fpv',
+  fov: 120,
   style: 'ducted',
   color: '#ff5fa2',
   // 300 mAh 1S LiHV; the PH2.0 lead is a good share of the resistance.
@@ -94,10 +96,10 @@ export const CINEWHOOP_3: DroneProfile = {
   mass: 0.28,
   inertia: { x: 2.0e-4, y: 3.5e-4, z: 1.8e-4 },
   motors: CINEWHOOP_MOTORS,
-  maxThrustPerMotor: (0.28 * 9.81 * 4) / 4,
+  maxThrustPerMotor: (0.28 * 9.81 * 4.5) / 4,
   torqueToThrust: 0.01,
   propRadius: 0.038,
-  propPitchSpeed: 30,
+  propPitchSpeed: 33,
   motorTauUp: 0.022,
   motorTauDown: 0.04,
   motorIdle: 0.05,
@@ -110,6 +112,8 @@ export const CINEWHOOP_3: DroneProfile = {
   friction: 0.45,
   crashSpeed: 6,
   cameraTilt: 10,
+  category: 'fpv',
+  fov: 115,
   style: 'ducted',
   color: '#3fb8ff',
   battery: { cells: 4, capacity: 650, resistance: 0.06, maxCurrent: 45 },
@@ -133,15 +137,15 @@ export const FREESTYLE_5: DroneProfile = {
   mass: 0.65,
   inertia: { x: 1.2e-3, y: 2.1e-3, z: 1.0e-3 },
   motors: FREESTYLE_MOTORS,
-  maxThrustPerMotor: 14,
+  maxThrustPerMotor: 14.3,
   torqueToThrust: 0.012,
   propRadius: 0.0635,
-  propPitchSpeed: 45,
+  propPitchSpeed: 50,
   motorTauUp: 0.025,
   motorTauDown: 0.045,
   motorIdle: 0.045,
-  rotorDrag: { xz: 0.35, y: 0.15 },
-  dragArea: { x: 0.01, y: 0.016, z: 0.007 },
+  rotorDrag: { xz: 0.32, y: 0.14 },
+  dragArea: { x: 0.0085, y: 0.013, z: 0.0052 },
   angularDamping: 1e-4,
   // Unducted 5.1" props: the discs are the prop tips.
   colliders: quadColliders(FREESTYLE_MOTORS, 0.065, { radius: 0.05, lift: 0.015 }),
@@ -149,6 +153,8 @@ export const FREESTYLE_5: DroneProfile = {
   friction: 0.5,
   crashSpeed: 4,
   cameraTilt: 30,
+  category: 'fpv',
+  fov: 125,
   style: 'open',
   color: '#ff8a3d',
   battery: { cells: 6, capacity: 1300, resistance: 0.04, maxCurrent: 120 },
@@ -161,6 +167,44 @@ export const FREESTYLE_5: DroneProfile = {
   angleStrength: 8,
 }
 
-export const PROFILES: readonly DroneProfile[] = [WHOOP_65, CINEWHOOP_3, FREESTYLE_5]
+const miniMotors: DroneProfile['motors'] = [
+  { x: 0.1105, z: 0.073, spin: -1 }, { x: 0.1105, z: -0.073, spin: 1 },
+  { x: -0.1105, z: 0.073, spin: 1 }, { x: -0.1105, z: -0.073, spin: -1 },
+]
+
+export const MINI_4_PRO: DroneProfile = {
+  id: 'mini-4-pro', label: 'DJI Mini 4 Pro', category: 'cinematic', style: 'cinematic', color: '#bfc4c8',
+  mass: 0.249, inertia: { x: 4.8e-4, y: 5.8e-4, z: 2.2e-4 }, motors: miniMotors,
+  propRadius: 0.076, maxThrustPerMotor: 0.249 * 9.81 * 2.4 / 4, propPitchSpeed: 28,
+  motorTauUp: 0.032, motorTauDown: 0.055, motorIdle: 0.06, torqueToThrust: 0.011,
+  rotorDrag: { xz: 0.25, y: 0.15 }, dragArea: { x: 0.005, y: 0.009, z: 0.0035 }, angularDamping: 5e-5,
+  colliders: [
+    ...[-0.1105, 0.1105].map(x => ({ x, y: -0.018, z: -0.083, radius: 0.020 })),
+    ...[-0.015, 0.015].map(x => ({ x, y: -0.020, z: 0.055, radius: 0.018 })),
+    ...miniMotors.map(m => ({ x: m.x, y: 0.040, z: m.z, radius: 0.042 })),
+    { x: 0, y: 0.004, z: 0, radius: 0.036 },
+  ],
+  restitution: 0.15, friction: 0.6, crashSpeed: 6, cameraTilt: 0, fov: 74,
+  battery: { cells: 2, capacity: 2590, resistance: 0.08, maxCurrent: 12 },
+  rates: {
+    roll: { kind: 'actual', centerSensitivity: 80, maxRate: 130, expo: 0.3 },
+    pitch: { kind: 'actual', centerSensitivity: 80, maxRate: 130, expo: 0.3 },
+    yaw: { kind: 'actual', centerSensitivity: 60, maxRate: 130, expo: 0.3 },
+  },
+  angleLimit: 35, angleStrength: 5,
+  cinematic: {
+    modes: {
+      cine: { maxHorizSpeed: 6, maxAscent: 3, maxDescent: 3, maxTiltDeg: 20, maxYawDeg: 45, accelTime: 0.55, brakeDecel: 4.5, stickExpo: 0.45, obstacleBrake: true },
+      normal: { maxHorizSpeed: 12, maxAscent: 5, maxDescent: 5, maxTiltDeg: 25, maxYawDeg: 100, accelTime: 0.30, brakeDecel: 7, stickExpo: 0.25, obstacleBrake: true },
+      sport: { maxHorizSpeed: 16, maxAscent: 5, maxDescent: 5, maxTiltDeg: 35, maxYawDeg: 130, accelTime: 0.18, brakeDecel: 9.5, stickExpo: 0.15, obstacleBrake: false },
+    },
+    gimbal: { minPitchDeg: -90, maxPitchDeg: 60, maxSpeedDeg: 100, supportsVertical: true },
+    obstacleStopDist: 1.2, obstacleWarnDist: 5,
+  },
+}
+
+export const FPV_PROFILES = [WHOOP_65, CINEWHOOP_3, FREESTYLE_5]
+export const CINEMATIC_PROFILES = [MINI_4_PRO]
+export const PROFILES: readonly DroneProfile[] = [...FPV_PROFILES, ...CINEMATIC_PROFILES]
 
 export const profileById = (id: string): DroneProfile | undefined => PROFILES.find((p) => p.id === id)

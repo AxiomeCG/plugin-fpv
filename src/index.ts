@@ -7,6 +7,12 @@
  */
 export { MotorSound } from './audio/motor-sound'
 export { ChaseCamera } from './camera/chase-camera'
+export {
+  applyCinematicCamera,
+  CinematicCamera,
+  type CinematicCameraSettings,
+  type HeadingMemory,
+} from './camera/cinematic-camera'
 export { FisheyePass } from './camera/fisheye-pass'
 export { applyFpvCamera, type FpvCameraSettings } from './camera/fpv-camera'
 export { distortPoint, sourceScale } from './camera/lens'
@@ -28,8 +34,12 @@ export { NextGateMarker } from './race/next-gate-marker'
 export { crosses, type Gate, lapClock, type RaceEvent, RaceTracker } from './race/race'
 export { DroneModel } from './fx/drone-model'
 export { GlassShards } from './fx/glass-shards'
+export { CinematicHud } from './hud/cinematic-hud'
+export { DroneHud } from './hud/drone-hud'
 export { FpvHud } from './hud/fpv-hud'
+export { type FullscreenState, useFullscreen } from './hud/fullscreen'
 export { cameraAttitude, heading, projectHorizon } from './hud/horizon'
+export { ControllerDeck, TouchControls, useMobileDeckMode, useTouchEnabled } from './hud/touch-controls'
 export { useAnimationFrame } from './hud/use-animation-frame'
 export * from './input'
 export { useAutoController } from './runtime/auto-controller'
@@ -38,6 +48,7 @@ export { FlightRuntime, type FlightRuntimeProps } from './runtime/flight-runtime
 export { type ArmMode, FlightSession, type InputSource, type Interactable, type Spawn } from './runtime/session'
 export { type AheadOptions, pickAhead } from './runtime/targeting'
 export {
+  activeFov,
   activeProfile,
   activeRates,
   activeThrottle,
@@ -46,5 +57,7 @@ export {
   glassBreakSpeed,
   type FpvActions,
   type FpvSettings,
+  type MobileLayout,
+  type TouchGrip,
   useFpv,
 } from './store'

@@ -1,7 +1,7 @@
 import { COMMUNITY_MAPS } from '@/components/pascal/community-list'
 import './home.css'
 
-export const metadata = { title: 'Pascal FPV · Demo maps' }
+export const metadata = { title: 'Pascal Drones · Demo maps' }
 
 const DEMOS = [
   {
@@ -10,7 +10,7 @@ const DEMOS = [
     airframe: 'Tiny Whoop 65 mm',
     href: '/pascal?map=whoop-house',
     text: 'The Starter House template from editor.pascal.app: five furnished rooms on one floor, in the real editor. Take off in the living room, weave through the doorways into the kitchen and bedroom — and out through a window if you are fast enough.',
-    tags: ['Pascal template', 'Indoor', 'Breakable glass'],
+    tags: ['Pascal template', 'Indoor FPV', 'Breakable glass'],
   },
   {
     step: '02',
@@ -22,6 +22,14 @@ const DEMOS = [
   },
   {
     step: '03',
+    title: 'Architectural aerial',
+    airframe: 'DJI Mini 4 Pro',
+    href: '/pascal?map=mini-4-pro-neighbourhood',
+    text: 'Fly the showcase house and street with a stabilized 3-axis gimbal, C / N / S flight modes, omnidirectional obstacle braking, True Vertical 9:16 framing, digital zoom, and Return to Home.',
+    tags: ['Cinematic', '3-axis gimbal', 'Obstacle braking'],
+  },
+  {
+    step: '04',
     title: 'Race circuit',
     airframe: '5" freestyle',
     href: '/sandbox?map=race',
@@ -34,11 +42,11 @@ export default function Home() {
   return (
     <main className="home">
       <header>
-        <p className="eyebrow">Pascal FPV</p>
-        <h1>Three demo flights</h1>
+        <p className="eyebrow">Pascal Drones</p>
+        <h1>Four demo flights</h1>
         <p className="lede">
-          One airframe per map. Keyboard or radio — <kbd>R</kbd> reset, <kbd>T</kbd> flip over, <kbd>Esc</kbd> land in the
-          editor.
+          FPV &amp; cinematic airframes. Keyboard, radio, or mobile virtual joysticks — <kbd>R</kbd> reset, <kbd>T</kbd>{' '}
+          flip over, <kbd>M</kbd> mode, <kbd>Esc</kbd> land in the editor.
         </p>
       </header>
       <ol className="demos">
@@ -77,7 +85,8 @@ export default function Home() {
         </ul>
       </section>
       <footer>
-        <a href="/sandbox">Lab: settings, calibration, training hall</a>
+        <a href="/sandbox">Lab: Courtyard estate, Actual rates, mobile touch joysticks, calibration</a>
+        <a href="/sandbox?map=estate">Courtyard estate (DJI Mini 4 Pro)</a>
         <a href="/pascal">Pascal editor: all maps</a>
       </footer>
     </main>

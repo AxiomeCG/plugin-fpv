@@ -3,8 +3,18 @@ import { distortPoint } from '../camera/lens'
 import { lapClock } from '../race/race'
 import type { FlightSession } from '../runtime/session'
 import { activeTilt, useFpv } from '../store'
+import { useFullscreen } from './fullscreen'
 import { heading, projectHorizon } from './horizon'
+import { useTouchEnabled } from './touch-controls'
 import { useAnimationFrame } from './use-animation-frame'
+
+function setText(el: { textContent: string | null } | null, value: string): void {
+  if (el && el.textContent !== value) el.textContent = value
+}
+
+function setStyle(el: HTMLElement | null, key: 'background' | 'color' | 'width' | 'display', value: string): void {
+  if (el && el.style[key] !== value) el.style[key] = value
+}
 
 /** Betaflight's default low-battery warning, per cell under load. */
 const WARN_CELL = 3.5
@@ -116,7 +126,18 @@ function Tape(props: {
  * Moving parts are written straight into the DOM each frame; React only
  * renders on resize.
  */
-export function FpvHud({ session }: { session: FlightSession }) {
+export function FpvHud({
+  session,
+  touchActive,
+  deckMode = false,
+}: {
+  session: FlightSession
+  touchActive?: boolean
+  deckMode?: boolean
+}) {
+  const autoTouch = useTouchEnabled()
+  const showTouch = touchActive ?? autoTouch
+  const { isFullscreen, toggleFullscreen } = useFullscreen()
   const root = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ w: 800, h: 600 })
   useEffect(() => {
@@ -130,12 +151,14 @@ export function FpvHud({ session }: { session: FlightSession }) {
   }, [])
 
   const { w, h } = size
-  const u = Math.max(0.6, Math.min(w, h) / 700)
+  const narrow = w < 520
+  const short = h < 450
+  const u = Math.max(0.56, Math.min(w, h) / 700)
   const cx = w / 2
   const cy = h / 2
 
-  // Compass: ±55° across the tape.
-  const tapeW = Math.min(0.34 * w, 420 * u)
+  // Compass: ±55° across the tape (narrower on portrait mobile so top chips clear it).
+  const tapeW = Math.min((narrow ? 0.3 : 0.34) * w, 420 * u)
   const ppd = tapeW / 110
   const compass = useMemo(() => {
     const marks: { deg: number; x: number; kind: 'cardinal' | 'major' | 'minor'; label?: string }[] = []
@@ -148,9 +171,12 @@ export function FpvHud({ session }: { session: FlightSession }) {
     return marks
   }, [ppd])
 
-  const tapeTop = cy - 0.19 * h
-  const tapeH = 0.38 * h
-  const tapeGap = Math.min(0.26 * w, 300 * u)
+  const tapeH = (short ? 0.30 : narrow ? 0.32 : 0.38) * h
+  const tapeTop = cy - tapeH / 2
+  const boxW = 58 * u
+  // Guarantee pointer boxes never clip off-screen on narrow portrait phones.
+  const maxTapeGap = Math.max(54 * u, cx - (boxW + 16 * u))
+  const tapeGap = Math.min(0.26 * w, 300 * u, maxTapeGap)
   const spdPx = tapeH / 60 // ±30 km/h visible
   const altPx = tapeH / 16 // ±8 m visible
 
@@ -192,44 +218,37 @@ export function FpvHud({ session }: { session: FlightSession }) {
     clock.current += dt
     if (sim.armed && !sim.turtle) armedTime.current += dt
 
-    const text = (el: { textContent: string | null } | null, value: string) => {
-      if (el && el.textContent !== value) el.textContent = value
-    }
-    const style = (el: HTMLElement | null, key: 'background' | 'color' | 'width' | 'display', value: string) => {
-      if (el && el.style[key] !== value) el.style[key] = value
-    }
-
     // Mode chip with a status dot: mint armed, grey idle, amber turtle, red crash.
     const chaseView = settings.view === 'chase'
     const flightMode = sim.turtle ? 'TURTLE' : sim.mode === 'angle' ? 'LEVEL' : 'ACRO'
-    text(refs.mode.current, chaseView ? `${flightMode} · CHASE` : flightMode)
-    style(refs.dot.current, 'background', sim.crash ? RED : sim.turtle ? AMBER : sim.armed ? ACCENT : 'rgba(255,255,255,0.35)')
+    setText(refs.mode.current, chaseView ? `${flightMode} · CHASE` : flightMode)
+    setStyle(refs.dot.current, 'background', sim.crash ? RED : sim.turtle ? AMBER : sim.armed ? ACCENT : 'rgba(255,255,255,0.35)')
 
     // Battery chip.
     const battery = sim.battery
     const cell = battery.cellVoltage
     const tone = sim.batterySag && cell < LAND_CELL ? RED : sim.batterySag && cell < WARN_CELL ? AMBER : INK
-    text(refs.volt.current, `${battery.voltage.toFixed(battery.spec.cells > 1 ? 1 : 2)} V`)
-    style(refs.volt.current, 'color', tone)
-    style(refs.fuel.current, 'width', `${Math.max(0, Math.min(1, battery.soc)) * 100}%`)
-    style(refs.fuel.current, 'background', tone === INK ? ACCENT : tone)
+    setText(refs.volt.current, `${battery.voltage.toFixed(battery.spec.cells > 1 ? 1 : 2)} V`)
+    setStyle(refs.volt.current, 'color', tone)
+    setStyle(refs.fuel.current, 'width', `${Math.max(0, Math.min(1, battery.soc)) * 100}%`)
+    setStyle(refs.fuel.current, 'background', tone === INK ? ACCENT : tone)
 
     const t = armedTime.current
-    text(refs.timer.current, `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`)
-    text(refs.used.current, `${Math.round(battery.used)} mAh`)
+    setText(refs.timer.current, `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`)
+    setText(refs.used.current, `${Math.round(battery.used)} mAh`)
 
     // Compass.
     const hdg = heading(s.attitude)
     refs.compass.current?.setAttribute('transform', `translate(${cx - hdg * ppd} 0)`)
-    text(refs.headingText.current, `${String(Math.round(hdg) % 360).padStart(3, '0')}°`)
+    setText(refs.headingText.current, `${String(Math.round(hdg) % 360).padStart(3, '0')}°`)
 
     // Ribbons.
     const speed = Math.hypot(s.velocity.x, s.velocity.y, s.velocity.z) * 3.6
     const alt = s.position.y
     refs.spdTape.current?.setAttribute('transform', `translate(0 ${cy + speed * spdPx})`)
     refs.altTape.current?.setAttribute('transform', `translate(0 ${cy + alt * altPx})`)
-    text(refs.spd.current, String(Math.round(speed)))
-    text(refs.alt.current, alt.toFixed(1))
+    setText(refs.spd.current, String(Math.round(speed)))
+    setText(refs.alt.current, alt.toFixed(1))
 
     // Horizon: small dots on the lens-bent projected horizon, centre left clear.
     // It is the FPV camera's horizon: meaningless from the chase camera.
@@ -262,24 +281,24 @@ export function FpvHud({ session }: { session: FlightSession }) {
           : sim.batterySag && cell < LAND_CELL
             ? 'Battery low — land now'
             : ''
-    text(refs.status.current, status)
-    style(refs.status.current, 'display', status ? 'flex' : 'none')
-    style(refs.status.current, 'color', sim.crash || status.startsWith('Battery') ? RED : INK)
+    setText(refs.status.current, status)
+    setStyle(refs.status.current, 'display', status ? 'flex' : 'none')
+    setStyle(refs.status.current, 'color', sim.crash || status.startsWith('Battery') ? RED : INK)
 
     // Race chip.
     const race = session.race
-    style(refs.race.current, 'display', race ? 'flex' : 'none')
+    setStyle(refs.race.current, 'display', race ? 'flex' : 'none')
     if (race) {
-      text(refs.raceLap.current, race.lapStart === null ? 'START GATE' : `LAP ${race.lap + 1}`)
-      text(refs.raceTime.current, lapClock(race.current(sim.time)))
-      text(refs.raceBest.current, race.best === null ? 'BEST —' : `BEST ${lapClock(race.best)}`)
-      text(refs.raceGate.current, `GATE ${race.next === 0 ? race.gates.length : race.next}/${race.gates.length}`)
+      setText(refs.raceLap.current, race.lapStart === null ? 'START GATE' : `LAP ${race.lap + 1}`)
+      setText(refs.raceTime.current, lapClock(race.current(sim.time)))
+      setText(refs.raceBest.current, race.best === null ? 'BEST —' : `BEST ${lapClock(race.best)}`)
+      setText(refs.raceGate.current, `GATE ${race.next === 0 ? race.gates.length : race.next}/${race.gates.length}`)
     }
 
     // What E would do: "open Door 4".
     const target = session.interactable
-    style(refs.prompt.current, 'display', target ? 'flex' : 'none')
-    if (target) text(refs.promptText.current, `${target.verb} ${target.label}`)
+    setStyle(refs.prompt.current, 'display', target ? 'flex' : 'none')
+    if (target) setText(refs.promptText.current, `${target.verb} ${target.label}`)
 
     const st = session.sticks
     const reach = box / 2 - 8 * u
@@ -287,12 +306,12 @@ export function FpvHud({ session }: { session: FlightSession }) {
     refs.right.current?.setAttribute('transform', `translate(${st.roll * reach} ${-st.pitch * reach})`)
   })
 
-  const edge = 0.035 * w
   const shadow = 'drop-shadow(0 1px 2px rgba(0,0,0,0.55))'
+  const compassY = deckMode ? 20 : Math.max(22, 0.055 * h)
 
   return (
-    <div ref={root} style={ROOT} aria-hidden>
-      <svg width="100%" height="100%" viewBox={`0 0 ${w} ${h}`} style={{ position: 'absolute', inset: 0, filter: shadow, fontFamily: FONT }}>
+    <div ref={root} style={ROOT}>
+      <svg aria-hidden width="100%" height="100%" viewBox={`0 0 ${w} ${h}`} style={{ position: 'absolute', inset: 0, filter: shadow, fontFamily: FONT }}>
         <defs>
           <linearGradient id="fpv-fade-x" x1="0" x2="1" y1="0" y2="0">
             <stop offset="0" stopColor="#fff" stopOpacity="0" />
@@ -307,7 +326,7 @@ export function FpvHud({ session }: { session: FlightSession }) {
             <stop offset="1" stopColor="#fff" stopOpacity="0" />
           </linearGradient>
           <mask id="fpv-compass-mask">
-            <rect x={cx - tapeW / 2} y={0} width={tapeW} height={0.14 * h} fill="url(#fpv-fade-x)" />
+            <rect x={cx - tapeW / 2} y={0} width={tapeW} height={compassY + 52 * u} fill="url(#fpv-fade-x)" />
           </mask>
           <mask id="fpv-spd-mask">
             <rect x={0} y={tapeTop} width={cx} height={tapeH} fill="url(#fpv-fade-y)" />
@@ -321,7 +340,7 @@ export function FpvHud({ session }: { session: FlightSession }) {
         <g mask="url(#fpv-compass-mask)">
           <g ref={refs.compass}>
             {compass.map((m) => (
-              <g key={m.deg} transform={`translate(${m.x} ${0.06 * h})`}>
+              <g key={m.deg} transform={`translate(${m.x} ${compassY})`}>
                 <line
                   x1={0}
                   y1={0}
@@ -345,8 +364,8 @@ export function FpvHud({ session }: { session: FlightSession }) {
             ))}
           </g>
         </g>
-        <path d={`M${cx - 5 * u} ${0.06 * h - 8 * u}l${5 * u} ${6 * u}l${5 * u} ${-6 * u}z`} fill={ACCENT} />
-        <text ref={refs.headingText} x={cx} y={0.06 * h + 44 * u} fontSize={11 * u} fontWeight={500} fill={MUTED} textAnchor="middle" letterSpacing={1 * u} />
+        <path d={`M${cx - 5 * u} ${compassY - 8 * u}l${5 * u} ${6 * u}l${5 * u} ${-6 * u}z`} fill={ACCENT} />
+        <text ref={refs.headingText} x={cx} y={compassY + 44 * u} fontSize={11 * u} fontWeight={500} fill={MUTED} textAnchor="middle" letterSpacing={1 * u} />
 
         {/* Horizon */}
         <path ref={refs.horizon} fill={ACCENT} fillOpacity={0.9} />
@@ -395,42 +414,94 @@ export function FpvHud({ session }: { session: FlightSession }) {
           maskId="fpv-alt-mask"
         />
 
-        {/* Gimbals */}
-        {[cx - box - 8 * u, cx + 8 * u].map((x, i) => (
-          <g key={i === 0 ? 'left' : 'right'} transform={`translate(${x} ${h - box - 20 * u})`}>
-            <rect width={box} height={box} rx={12 * u} fill="rgba(14,16,20,0.34)" stroke="rgba(255,255,255,0.14)" />
-            <line x1={box / 2} y1={8 * u} x2={box / 2} y2={box - 8 * u} stroke={FAINT} strokeWidth={1 * u} />
-            <line x1={8 * u} y1={box / 2} x2={box - 8 * u} y2={box / 2} stroke={FAINT} strokeWidth={1 * u} />
-            <circle ref={i === 0 ? refs.left : refs.right} cx={box / 2} cy={box / 2} r={5 * u} fill={ACCENT} />
-          </g>
-        ))}
+        {/* Gimbals (hidden when interactive touch sticks or portrait deck are active) */}
+        {!showTouch &&
+          !deckMode &&
+          [cx - box - 8 * u, cx + 8 * u].map((x, i) => (
+            <g key={i === 0 ? 'left' : 'right'} transform={`translate(${x} ${h - box - 20 * u})`}>
+              <rect width={box} height={box} rx={12 * u} fill="rgba(14,16,20,0.34)" stroke="rgba(255,255,255,0.14)" />
+              <line x1={box / 2} y1={8 * u} x2={box / 2} y2={box - 8 * u} stroke={FAINT} strokeWidth={1 * u} />
+              <line x1={8 * u} y1={box / 2} x2={box - 8 * u} y2={box / 2} stroke={FAINT} strokeWidth={1 * u} />
+              <circle ref={i === 0 ? refs.left : refs.right} cx={box / 2} cy={box / 2} r={5 * u} fill={ACCENT} />
+            </g>
+          ))}
       </svg>
 
-      {/* Top-left: mode + battery, in one row so the mode chip can grow ("LEVEL · CHASE") */}
-      <div style={{ position: 'absolute', left: edge, top: 0.05 * h, display: 'flex', gap: 8 * u }}>
+      {/* Top-left: mode + battery, anchored cleanly at safe-area top */}
+      <div
+        style={{
+          position: 'absolute',
+          left: 'max(12px, calc(env(safe-area-inset-left) + 4px))',
+          top: 'max(10px, env(safe-area-inset-top))',
+          display: 'flex',
+          gap: 6 * u,
+        }}
+      >
         <div style={{ ...glass(u), position: 'relative', fontSize: 12 * u, fontWeight: 600, letterSpacing: '0.14em' }}>
           <span ref={refs.dot} style={{ width: 7 * u, height: 7 * u, borderRadius: 999 }} />
           <span ref={refs.mode} />
         </div>
         <div style={{ ...glass(u), position: 'relative', fontSize: 13 * u, fontWeight: 500 }}>
-          <span style={{ position: 'relative', width: 30 * u, height: 7 * u, borderRadius: 999, background: 'rgba(255,255,255,0.18)', overflow: 'hidden' }}>
-            <span ref={refs.fuel} style={{ position: 'absolute', inset: 0, right: 'auto', borderRadius: 999 }} />
-          </span>
+          {!narrow && (
+            <span style={{ position: 'relative', width: 30 * u, height: 7 * u, borderRadius: 999, background: 'rgba(255,255,255,0.18)', overflow: 'hidden' }}>
+              <span ref={refs.fuel} style={{ position: 'absolute', inset: 0, right: 'auto', borderRadius: 999 }} />
+            </span>
+          )}
           <span ref={refs.volt} />
         </div>
       </div>
 
-      {/* Top-right: flight time + pack usage */}
-      <div style={{ ...glass(u), right: edge, top: 0.05 * h, fontSize: 13 * u, fontWeight: 500 }}>
-        <span ref={refs.timer} />
-        <span style={{ width: 1, height: 12 * u, background: FAINT }} />
-        <span ref={refs.used} style={{ color: MUTED }} />
+      {/* Top-right: flight time + pack usage + subtle fullscreen button (clear of .panel-toggle below) */}
+      <div
+        style={{
+          position: 'absolute',
+          right: 'max(12px, calc(env(safe-area-inset-right) + 4px))',
+          top: 'max(10px, env(safe-area-inset-top))',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 6,
+        }}
+      >
+        <div style={{ ...glass(u), position: 'relative', fontSize: 13 * u, fontWeight: 500 }}>
+          <span ref={refs.timer} />
+          {!narrow && <span style={{ width: 1, height: 12 * u, background: FAINT }} />}
+          {!narrow && <span ref={refs.used} style={{ color: MUTED }} />}
+        </div>
+        {!deckMode && (
+          <button
+            type="button"
+            data-fpv-ui=""
+            aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+            aria-pressed={isFullscreen}
+            title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+            onClick={toggleFullscreen}
+            style={{
+              ...glass(u),
+              position: 'relative',
+              pointerEvents: 'auto',
+              touchAction: 'none',
+              display: 'inline-grid',
+              placeItems: 'center',
+              width: 28,
+              height: 28,
+              padding: 0,
+              color: isFullscreen ? ACCENT : INK,
+              borderColor: isFullscreen ? 'rgba(110,242,212,0.55)' : 'rgba(255,255,255,0.14)',
+              fontFamily: FONT,
+              fontSize: 13,
+              lineHeight: 1,
+              cursor: 'pointer',
+            }}
+          >
+            ⛶
+          </button>
+        )}
       </div>
 
       {/* Race: lap, lap time, best, next gate */}
       <div
         ref={refs.race}
-        style={{ ...glass(u), left: '50%', top: 0.06 * h + 58 * u, transform: 'translateX(-50%)', fontSize: 13 * u, fontWeight: 500, display: 'none' }}
+        style={{ ...glass(u), left: '50%', top: compassY + 58 * u, transform: 'translateX(-50%)', fontSize: 13 * u, fontWeight: 500, display: 'none' }}
       >
         <span ref={refs.raceLap} style={{ letterSpacing: '0.12em', fontSize: 11 * u, color: ACCENT }} />
         <span ref={refs.raceTime} style={{ fontSize: 16 * u, fontWeight: 600 }} />
@@ -440,10 +511,27 @@ export function FpvHud({ session }: { session: FlightSession }) {
         <span ref={refs.raceGate} style={{ color: MUTED }} />
       </div>
 
-      {/* E prompt, above the gimbals */}
+      {/* E prompt, tappable, above the gimbals / touch controls */}
       <div
         ref={refs.prompt}
-        style={{ ...glass(u), left: '50%', bottom: box + 36 * u, transform: 'translateX(-50%)', fontSize: 13 * u, fontWeight: 500, display: 'none' }}
+        data-fpv-ui=""
+        role="button"
+        tabIndex={0}
+        onClick={() => session.interact()}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') session.interact()
+        }}
+        style={{
+          ...glass(u),
+          left: '50%',
+          bottom: deckMode ? 14 : showTouch ? (narrow ? 210 : 72) : box + 36 * u,
+          transform: 'translateX(-50%)',
+          fontSize: 13 * u,
+          fontWeight: 500,
+          display: 'none',
+          pointerEvents: 'auto',
+          cursor: 'pointer',
+        }}
       >
         <span
           style={{

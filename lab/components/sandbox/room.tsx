@@ -2,133 +2,119 @@
 
 import { BvhWorld, breakableGlass, compositeWorld, type FlightWorld, glassBreakSpeed } from '@pascal-app/plugin-fpv'
 import { useLayoutEffect, useMemo, useRef } from 'react'
-import {
-  CanvasTexture,
-  ConeGeometry,
-  type Group,
-  InstancedMesh,
-  Matrix4,
-  type Mesh,
-  MeshStandardMaterial,
-  RepeatWrapping,
-  SRGBColorSpace,
-  type Texture,
-} from 'three'
+import { BoxGeometry, CylinderGeometry, ExtrudeGeometry, type Group, type Mesh, Path, Shape } from 'three'
 import type { Box, LabMap } from './maps'
+import { GroundFoliage, MapAtmosphere, OrganicTrees } from './scenery'
+import { SurfaceLibrary, tileSize } from './scene-materials'
 
-/**
- * Grid textures, drawn once; boxes clone them with a repeat matching their
- * size. `fine` is one 1 m cell; `coarse` is a 10 m cell with 1 m sub-lines,
- * which keeps a 240 m field readable at 5" speeds without shimmering.
- */
-function gridTexture(kind: 'fine' | 'coarse'): Texture {
-  const size = kind === 'fine' ? 256 : 1024
-  const canvas = document.createElement('canvas')
-  canvas.width = size
-  canvas.height = size
-  const ctx = canvas.getContext('2d')!
-  ctx.fillStyle = '#ffffff'
-  ctx.fillRect(0, 0, size, size)
-  const lines = (count: number, width: number, alpha: number) => {
-    ctx.strokeStyle = `rgba(0,0,0,${alpha})`
-    ctx.lineWidth = width
-    ctx.beginPath()
-    for (let i = 1; i < count; i++) {
-      const p = (i / count) * size
-      ctx.moveTo(p, 0)
-      ctx.lineTo(p, size)
-      ctx.moveTo(0, p)
-      ctx.lineTo(size, p)
-    }
-    ctx.stroke()
-  }
-  if (kind === 'fine') lines(2, 2, 0.1)
-  else lines(10, 3, 0.12)
-  ctx.strokeStyle = `rgba(0,0,0,${kind === 'fine' ? 0.28 : 0.35})`
-  ctx.lineWidth = kind === 'fine' ? 4 : 8
-  ctx.strokeRect(0, 0, size, size)
-  const texture = new CanvasTexture(canvas)
-  texture.wrapS = RepeatWrapping
-  texture.wrapT = RepeatWrapping
-  texture.colorSpace = SRGBColorSpace
-  texture.anisotropy = 8
-  return texture
+/** Chamfer the outside shoulder while keeping the timing aperture fully clear. */
+function gateRing(outer: number, inner: number, depth: number) {
+  const h = outer / 2,
+    r = inner / 2,
+    c = (h - r) * 0.8
+  const shape = new Shape()
+  shape.moveTo(-h + c, -h)
+  shape.lineTo(h - c, -h)
+  shape.lineTo(h, -h + c)
+  shape.lineTo(h, h - c)
+  shape.lineTo(h - c, h)
+  shape.lineTo(-h + c, h)
+  shape.lineTo(-h, h - c)
+  shape.lineTo(-h, -h + c)
+  shape.closePath()
+  const hole = new Path()
+  hole.moveTo(-r, -r)
+  hole.lineTo(-r, r)
+  hole.lineTo(r, r)
+  hole.lineTo(r, -r)
+  hole.closePath()
+  shape.holes.push(hole)
+  return new ExtrudeGeometry(shape, { depth, bevelEnabled: false }).translate(0, 0, -depth / 2)
 }
 
-/** Grass: thousands of short strokes in several greens. Tiled every 4 m. */
-function grassTexture(): Texture {
-  const size = 512
-  const canvas = document.createElement('canvas')
-  canvas.width = size
-  canvas.height = size
-  const ctx = canvas.getContext('2d')!
-  ctx.fillStyle = '#ffffff'
-  ctx.fillRect(0, 0, size, size)
-  let seed = 11
-  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
-  for (let i = 0; i < 9000; i++) {
-    const shade = 150 + Math.floor(rand() * 105)
-    ctx.strokeStyle = `rgba(${shade - 30},${shade},${shade - 60},${0.25 + rand() * 0.35})`
-    ctx.lineWidth = 1 + rand() * 2
-    const x = rand() * size
-    const y = rand() * size
-    ctx.beginPath()
-    ctx.moveTo(x, y)
-    ctx.lineTo(x + (rand() - 0.5) * 6, y - 3 - rand() * 8)
-    ctx.stroke()
-  }
-  const texture = new CanvasTexture(canvas)
-  texture.wrapS = RepeatWrapping
-  texture.wrapT = RepeatWrapping
-  texture.colorSpace = SRGBColorSpace
-  texture.anisotropy = 8
-  return texture
-}
-
-/** Instanced grass tufts, marked `noCollide` so the BVH skips them. */
-function Tufts({ spec }: { spec: NonNullable<LabMap['tufts']> }) {
-  const mesh = useMemo(() => {
-    const geometry = new ConeGeometry(0.07, 0.35, 4)
-    geometry.translate(0, 0.175, 0)
-    const material = new MeshStandardMaterial({ color: '#4f6b33', roughness: 1 })
-    const instanced = new InstancedMesh(geometry, material, spec.count)
-    instanced.userData.noCollide = true
-    let seed = 3
-    const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
-    const m = new Matrix4()
-    let placed = 0
-    while (placed < spec.count) {
-      const a = rand() * Math.PI * 2
-      const r = Math.sqrt(rand()) * spec.radius
-      const x = Math.cos(a) * r
-      const z = Math.sin(a) * r
-      if (spec.avoid.some(([x0, z0, x1, z1]) => x >= x0 && x <= x1 && z >= z0 && z <= z1)) continue
-      const s = 0.6 + rand() * 1.2
-      m.makeScale(s, s * (0.7 + rand() * 0.8), s).setPosition(x, 0, z)
-      instanced.setMatrixAt(placed++, m)
-    }
-    instanced.instanceMatrix.needsUpdate = true
-    return instanced
-  }, [spec])
-  return <primitive object={mesh} />
-}
-
-function tiled(box: Box, base: Texture): Texture {
+function Prop({ box, library }: { box: Box; library: SurfaceLibrary }) {
   const [w, h, d] = box.size
-  const cell = box.grid === 'coarse' ? 10 : box.grid === 'grass' ? 4 : 1
-  const t = base.clone()
-  // Floor-like boxes tile over (w, d); walls over (long side, h).
-  const flat = h < Math.min(w, d)
-  t.repeat.set((flat ? w : Math.max(w, d)) / cell, (flat ? d : h) / cell)
-  t.needsUpdate = true
-  return t
+  const id = box.material ?? 'concrete'
+  const gate = box.shape === 'airgate'
+  const geometry = useMemo(() => {
+    if (gate) return gateRing(w, box.opening!, d)
+    if (box.shape === 'cylinder') return new CylinderGeometry(w / 2, w / 2, h, 20).scale(1, 1, d / w)
+    const g = new BoxGeometry(w, h, d)
+    if (id === 'helipad') return g
+    const uv = g.attributes.uv!,
+      cell = tileSize(id)
+    for (let i = 0; i < uv.count; i++) {
+      const face = Math.floor(i / 8)
+      uv.setXY(i, (uv.getX(i) * (face === 0 ? d : w)) / cell, (uv.getY(i) * (face === 1 ? d : h)) / cell)
+    }
+    return g
+  }, [box, gate, w, h, d, id])
+  const led = useMemo(() => (gate ? gateRing(box.opening! + d * 0.27, box.opening!, d * 1.03) : null), [box, gate, d])
+  useLayoutEffect(
+    () => () => {
+      geometry.dispose()
+      led?.dispose()
+    },
+    [geometry, led],
+  )
+  return (
+    <group position={box.at} rotation={[0, box.rotY ?? 0, box.rotZ ?? 0]}>
+      <mesh
+        geometry={geometry}
+        castShadow={box.castShadow ?? (!box.glass && id !== 'water')}
+        receiveShadow={box.receiveShadow ?? true}
+        material={box.glass ? undefined : library.get(id, box.color, box.emissive)}
+        userData={{ glass: box.glass, noCollide: box.noCollide }}
+      >
+        {box.glass && (
+          <meshStandardMaterial
+            color={box.color}
+            transparent
+            opacity={0.24}
+            metalness={0.42}
+            roughness={0.055}
+            depthWrite={false}
+          />
+        )}
+      </mesh>
+      {led && (
+        <mesh geometry={led} userData={{ noCollide: true }}>
+          <meshStandardMaterial color="white" emissive={box.color} emissiveIntensity={2} />
+        </mesh>
+      )}
+      {box.glass &&
+        (() => {
+          const alongX = w > d,
+            span = Math.max(w, d),
+            count = Math.max(1, Math.round(span / 2.5))
+          return (
+            <group rotation-y={alongX ? 0 : Math.PI / 2}>
+              {Array.from({ length: count + 1 }, (_, i) => (
+                <mesh
+                  key={i}
+                  position-x={span * (i / count - 0.5)}
+                  material={library.get('slate', '#404850')}
+                  castShadow
+                >
+                  <boxGeometry args={[0.044, h, 0.075]} />
+                </mesh>
+              ))}
+              {[-1, 1].map((side) => (
+                <mesh key={side} position-y={(side * h) / 2} material={library.get('slate', '#404850')} castShadow>
+                  <boxGeometry args={[span, 0.048, 0.075]} />
+                </mesh>
+              ))}
+            </group>
+          )
+        })()}
+    </group>
+  )
 }
 
 export function MapMeshes({ map, onWorld }: { map: LabMap; onWorld: (world: FlightWorld | null) => void }) {
   const group = useRef<Group>(null)
-  const bases = useMemo(() => ({ fine: gridTexture('fine'), coarse: gridTexture('coarse'), grass: grassTexture() }), [])
-  const textures = useMemo(() => map.boxes.map((box) => (box.grid ? tiled(box, bases[box.grid]) : null)), [map, bases])
-
+  const library = useMemo(() => new SurfaceLibrary(), [map])
+  useLayoutEffect(() => () => library.dispose(), [library])
   useLayoutEffect(() => {
     if (!group.current) return
     const panes: Mesh[] = []
@@ -145,23 +131,16 @@ export function MapMeshes({ map, onWorld }: { map: LabMap; onWorld: (world: Flig
       solid.dispose()
     }
   }, [map, onWorld])
-
   return (
-    <group ref={group}>
-      {map.boxes.map((box, i) =>
-        box.glass ? (
-          <mesh key={i} position={box.at} rotation-y={box.rotY ?? 0} userData={{ glass: true }}>
-            <boxGeometry args={box.size} />
-            <meshStandardMaterial color={box.color} transparent opacity={0.28} roughness={0.05} metalness={0.3} depthWrite={false} />
-          </mesh>
-        ) : (
-          <mesh key={i} position={box.at} rotation-y={box.rotY ?? 0}>
-            <boxGeometry args={box.size} />
-            <meshStandardMaterial color={box.color} map={textures[i] ?? null} roughness={0.85} />
-          </mesh>
-        ),
-      )}
-      {map.tufts && <Tufts spec={map.tufts} />}
-    </group>
+    <>
+      <MapAtmosphere map={map} />
+      <group ref={group}>
+        {map.boxes.map((box, i) => (
+          <Prop key={i} box={box} library={library} />
+        ))}
+        {map.trees && <OrganicTrees trees={map.trees} library={library} />}
+        {map.tufts && <GroundFoliage map={map} />}
+      </group>
+    </>
   )
 }

@@ -110,6 +110,16 @@ export const PASCAL_MAPS: readonly PascalMap[] = [
     profileId: 'cinewhoop-3',
     load: () => houseIn(landingHouse, 'regional-surroundings'),
   },
+  {
+    id: 'mini-4-pro-neighbourhood',
+    label: '3 · Mini 4 Pro — Architectural aerial',
+    description:
+      'The three-level showcase house in its neighbourhood flown with the DJI Mini 4 Pro: stabilized 3-axis gimbal, C/N/S speed modes, omnidirectional obstacle braking, and Return to Home.',
+    group: 'demo',
+    profileId: 'mini-4-pro',
+    // Elevated exterior vantage over the garden facing the showcase house and street.
+    load: () => houseIn(landingHouse, 'regional-surroundings', { position: [14, 7.5, 16], target: [2, 2.5, 0] }),
+  },
   ...COMMUNITY_MAPS.map(community),
 ]
 

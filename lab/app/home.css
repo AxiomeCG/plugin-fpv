@@ -54,8 +54,14 @@ kbd {
   padding: 0;
   margin: 40px 0 0;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: 1fr;
   gap: 16px;
+}
+
+@media (min-width: 720px) {
+  .demos {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .demo {

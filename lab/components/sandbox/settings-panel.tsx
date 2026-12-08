@@ -5,13 +5,14 @@ import {
   activeRates,
   activeThrottle,
   activeTilt,
-  actualRate,
   applyThrottleCurve,
-  hoverThrottle,
+  CINEMATIC_PROFILES,
   curveRate,
+  FPV_PROFILES,
+  hoverThrottle,
   listGamepads,
   type PadInfo,
-  PROFILES,
+  RATE_PRESETS,
   type RateCurve,
   type RateProfile,
   type ThrottleCurve,
@@ -24,18 +25,8 @@ type Axis = keyof RateProfile
 
 const DEFAULT_CURVES: Record<RateCurve['kind'], RateCurve> = {
   betaflight: { kind: 'betaflight', rcRate: 1, superRate: 0.7, expo: 0 },
-  actual: { kind: 'actual', centerSensitivity: 200, maxRate: 670, expo: 0.5 },
+  actual: { kind: 'actual', centerSensitivity: 120, maxRate: 750, expo: 0.25 },
   kiss: { kind: 'kiss', rcRate: 1, rate: 0.7, curve: 0.4 },
-}
-
-/** Actual rates is the pilot's own function (rates.ts, TODO(human)); detect whether it exists yet. */
-function actualRatesReady(): boolean {
-  try {
-    actualRate(0.5, 200, 670, 0.5)
-    return true
-  } catch {
-    return false
-  }
 }
 
 function usePads(): PadInfo[] {
@@ -77,15 +68,10 @@ function NumberField(props: { label: string; value: number; min: number; max: nu
 
 /** Rate vs stick (0 … full), scaled to 1000 °/s so axes compare at a glance. */
 function RatePreview({ curve }: { curve: RateCurve }) {
-  let points: string
-  try {
-    points = Array.from({ length: 33 }, (_, i) => {
-      const s = i / 32
-      return `${(s * 100).toFixed(1)},${(40 - (Math.min(1000, curveRate(s, curve)) / 1000) * 40).toFixed(1)}`
-    }).join(' ')
-  } catch {
-    return null
-  }
+  const points = Array.from({ length: 33 }, (_, i) => {
+    const s = i / 32
+    return `${(s * 100).toFixed(1)},${(40 - (Math.min(1000, curveRate(s, curve)) / 1000) * 40).toFixed(1)}`
+  }).join(' ')
   return (
     <svg className="rate-preview" viewBox="0 0 100 40" preserveAspectRatio="none" role="img" aria-label="Rate curve">
       <line x1="0" y1="20" x2="100" y2="20" className="grid" />
@@ -95,15 +81,8 @@ function RatePreview({ curve }: { curve: RateCurve }) {
 }
 
 function CurveEditor({ axis, curve, onChange }: { axis: Axis; curve: RateCurve; onChange: (c: RateCurve) => void }) {
-  let max: string
-  let half: string
-  try {
-    max = `${Math.round(curveRate(1, curve))}`
-    half = `${Math.round(curveRate(0.5, curve))}`
-  } catch {
-    max = '—'
-    half = '—'
-  }
+  const max = `${Math.round(curveRate(1, curve))}`
+  const half = `${Math.round(curveRate(0.5, curve))}`
   return (
     <div className="curve">
       <div className="curve-head">
@@ -122,7 +101,14 @@ function CurveEditor({ axis, curve, onChange }: { axis: Axis; curve: RateCurve; 
       )}
       {curve.kind === 'actual' && (
         <div className="fields">
-          <NumberField label="Center °/s" value={curve.centerSensitivity} min={10} max={1000} step={10} onChange={(centerSensitivity) => onChange({ ...curve, centerSensitivity })} />
+          <NumberField
+            label="Center °/s"
+            value={curve.centerSensitivity}
+            min={10}
+            max={1000}
+            step={10}
+            onChange={(centerSensitivity) => onChange({ ...curve, centerSensitivity })}
+          />
           <NumberField label="Max °/s" value={curve.maxRate} min={10} max={1998} step={10} onChange={(maxRate) => onChange({ ...curve, maxRate })} />
           <NumberField label="Expo" value={curve.expo} min={0} max={1} step={0.01} onChange={(expo) => onChange({ ...curve, expo })} />
         </div>
@@ -153,13 +139,29 @@ function ThrottlePreview({ curve, hover }: { curve: ThrottleCurve; hover: number
   )
 }
 
-function Slider(props: { label: string; hint: string; value: number; min: number; max: number; step: number; format: (v: number) => string; onChange: (v: number) => void }) {
+function Slider(props: {
+  label: string
+  hint: string
+  value: number
+  min: number
+  max: number
+  step: number
+  format: (v: number) => string
+  onChange: (v: number) => void
+}) {
   return (
     <label className="field wide">
       <span>
         {props.label} <b>{props.format(props.value)}</b>
       </span>
-      <input type="range" min={props.min} max={props.max} step={props.step} value={props.value} onChange={(e) => props.onChange(e.currentTarget.valueAsNumber)} />
+      <input
+        type="range"
+        min={props.min}
+        max={props.max}
+        step={props.step}
+        value={props.value}
+        onChange={(e) => props.onChange(e.currentTarget.valueAsNumber)}
+      />
       <small className="hint">{props.hint}</small>
     </label>
   )
@@ -168,25 +170,25 @@ function Slider(props: { label: string; hint: string; value: number; min: number
 export function SettingsPanel({ onCalibrate }: { onCalibrate: (view: CalibrationView) => void }) {
   const settings = useFpv()
   const profile = activeProfile(settings)
+  const cinematic = profile.category === 'cinematic'
   const rates = activeRates(settings)
   const pads = usePads()
   const pad = pads.find((p) => p.index === settings.padIndex)
   const calibrated = pad ? Boolean(settings.calibrations[pad.id]) : false
   const kind = rates.roll.kind
-  const [notice, setNotice] = useState<string | null>(null)
 
   const setKind = (next: RateCurve['kind']) => {
-    if (next === 'actual' && !actualRatesReady()) {
-      setNotice('Actual rates is yours to write: src/flight/rates.ts → actualRate(), then `bun test --todo`.')
-      return
-    }
-    setNotice(null)
     settings.setRates(profile.id, { roll: DEFAULT_CURVES[next], pitch: DEFAULT_CURVES[next], yaw: DEFAULT_CURVES[next] })
   }
   const setAxis = (axis: Axis, curve: RateCurve) => settings.setRates(profile.id, { ...rates, [axis]: curve })
   const throttle = activeThrottle(settings)
   const hover = hoverThrottle(profile)
   const setThrottle = (patch: Partial<ThrottleCurve>) => settings.setThrottle(profile.id, { ...throttle, ...patch })
+
+  const activePresetId =
+    RATE_PRESETS.find((p) => JSON.stringify(p.rates) === JSON.stringify(rates))?.id ?? ''
+
+  const cineModeSpec = profile.cinematic?.modes[settings.cinematicMode]
 
   return (
     <>
@@ -195,28 +197,87 @@ export function SettingsPanel({ onCalibrate }: { onCalibrate: (view: Calibration
         <label className="field wide">
           <span>Profile</span>
           <select value={profile.id} onChange={(e) => settings.setProfile(e.currentTarget.value)}>
-            {PROFILES.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.label}
-              </option>
-            ))}
+            <optgroup label="FPV Drones">
+              {FPV_PROFILES.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="Cinematic Drones">
+              {CINEMATIC_PROFILES.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </optgroup>
           </select>
         </label>
-        <div className="seg" role="radiogroup" aria-label="Flight mode">
-          {(['angle', 'acro'] as const).map((m) => (
-            <button key={m} type="button" aria-pressed={settings.mode === m} onClick={() => settings.setMode(m)}>
-              {m === 'angle' ? 'Level (self-level)' : 'Acro (rate)'}
-            </button>
-          ))}
-        </div>
-        <div className="seg" role="radiogroup" aria-label="Arming">
-          <button type="button" aria-pressed={settings.armMode === 'auto'} onClick={() => settings.setArmMode('auto')}>
-            Arm: throttle down
-          </button>
-          <button type="button" aria-pressed={settings.armMode === 'switch'} onClick={() => settings.setArmMode('switch')}>
-            Arm: switch / Space
-          </button>
-        </div>
+
+        {cinematic && cineModeSpec ? (
+          <>
+            <div className="seg" role="radiogroup" aria-label="Cinematic flight mode">
+              {(['cine', 'normal', 'sport'] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  aria-pressed={settings.cinematicMode === m}
+                  onClick={() => settings.setCinematicMode(m)}
+                >
+                  {m === 'cine' ? 'Cine 6 m/s' : m === 'normal' ? 'Normal 12 m/s' : 'Sport 16 m/s'}
+                </button>
+              ))}
+            </div>
+            <div className="spec-grid">
+              <span>
+                Max H-speed <b>{cineModeSpec.maxHorizSpeed} m/s</b>
+              </span>
+              <span>
+                Max V-speed <b>{cineModeSpec.maxAscent} m/s</b>
+              </span>
+              <span>
+                Max Tilt <b>{cineModeSpec.maxTiltDeg}°</b>
+              </span>
+              <span>
+                Max Yaw <b>{cineModeSpec.maxYawDeg} °/s</b>
+              </span>
+              <span>
+                Obstacle Brake{' '}
+                <b>{settings.obstacleAvoidance && cineModeSpec.obstacleBrake ? 'On' : 'Off'}</b>
+              </span>
+            </div>
+            <label className="inline">
+              <input
+                type="checkbox"
+                checked={settings.obstacleAvoidance}
+                onChange={(e) => settings.setObstacleAvoidance(e.currentTarget.checked)}
+              />
+              Obstacle Avoidance (Brake)
+            </label>
+            {settings.cinematicMode === 'sport' && (
+              <p className="hint">Sport mode disables obstacle braking, matching the real DJI Mini 4 Pro.</p>
+            )}
+          </>
+        ) : (
+          <>
+            <div className="seg" role="radiogroup" aria-label="Flight mode">
+              {(['angle', 'acro'] as const).map((m) => (
+                <button key={m} type="button" aria-pressed={settings.mode === m} onClick={() => settings.setMode(m)}>
+                  {m === 'angle' ? 'Level (self-level)' : 'Acro (rate)'}
+                </button>
+              ))}
+            </div>
+            <div className="seg" role="radiogroup" aria-label="Arming">
+              <button type="button" aria-pressed={settings.armMode === 'auto'} onClick={() => settings.setArmMode('auto')}>
+                Arm: throttle down
+              </button>
+              <button type="button" aria-pressed={settings.armMode === 'switch'} onClick={() => settings.setArmMode('switch')}>
+                Arm: switch / Space
+              </button>
+            </div>
+          </>
+        )}
+
         <label className="inline">
           <input type="checkbox" checked={settings.invincible} onChange={(e) => settings.setInvincible(e.currentTarget.checked)} />
           Invincible — crashes never disarm
@@ -237,107 +298,195 @@ export function SettingsPanel({ onCalibrate }: { onCalibrate: (view: Calibration
             onChange={settings.setGlassBreakKmh}
           />
         )}
+        {cinematic && (
+          <label className="inline">
+            <input type="checkbox" checked={settings.batterySag} onChange={(e) => settings.setBatterySag(e.currentTarget.checked)} />
+            Battery drain & voltage sag (R = fresh pack)
+          </label>
+        )}
       </section>
 
-      <section className="card">
-        <header className="card-head">
-          <h2>Rates</h2>
-          <button type="button" className="link" onClick={() => settings.setRates(profile.id, null)}>
-            Reset
-          </button>
-        </header>
-        <div className="seg" role="radiogroup" aria-label="Rate type">
-          {(['betaflight', 'actual', 'kiss'] as const).map((k) => (
-            <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)}>
-              {k === 'betaflight' ? 'Betaflight' : k === 'actual' ? 'Actual' : 'KISS'}
+      {!cinematic && (
+        <>
+          <section className="card">
+            <header className="card-head">
+              <h2>Rates</h2>
+              <button type="button" className="link" onClick={() => settings.setRates(profile.id, null)}>
+                Reset
+              </button>
+            </header>
+            <label className="field wide">
+              <span>Preset</span>
+              <select
+                value={activePresetId}
+                onChange={(e) => {
+                  const p = RATE_PRESETS.find((r) => r.id === e.currentTarget.value)
+                  if (p) settings.setRates(profile.id, structuredClone(p.rates))
+                }}
+              >
+                <option value="">Custom / Airframe default</option>
+                {RATE_PRESETS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="seg" role="radiogroup" aria-label="Rate type">
+              {(['betaflight', 'actual', 'kiss'] as const).map((k) => (
+                <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)}>
+                  {k === 'betaflight' ? 'Betaflight' : k === 'actual' ? 'Actual' : 'KISS'}
+                </button>
+              ))}
+            </div>
+            {(['roll', 'pitch', 'yaw'] as const).map((axis) => (
+              <CurveEditor key={axis} axis={axis} curve={rates[axis]} onChange={(c) => setAxis(axis, c)} />
+            ))}
+          </section>
+
+          <section className="card">
+            <header className="card-head">
+              <h2>Throttle</h2>
+              <button type="button" className="link" onClick={() => settings.setThrottle(profile.id, null)}>
+                Reset
+              </button>
+            </header>
+            <ThrottlePreview curve={throttle} hover={hover} />
+            <Slider
+              label="Mid"
+              hint="Stick point the expo centres on. Put it at your hover."
+              value={throttle.mid}
+              min={0.2}
+              max={0.8}
+              step={0.01}
+              format={(v) => `${Math.round(v * 100)} %`}
+              onChange={(mid) => setThrottle({ mid })}
+            />
+            <button type="button" onClick={() => setThrottle({ mid: Math.round(hover * 100) / 100 })}>
+              Match hover ({Math.round(hover * 100)} %)
             </button>
-          ))}
-        </div>
-        {notice && <p className="notice">{notice}</p>}
-        {(['roll', 'pitch', 'yaw'] as const).map((axis) => (
-          <CurveEditor key={axis} axis={axis} curve={rates[axis]} onChange={(c) => setAxis(axis, c)} />
-        ))}
-      </section>
+            <Slider
+              label="Expo"
+              hint="Flattens the curve around Mid: finer altitude control, softer punch."
+              value={throttle.expo}
+              min={0}
+              max={1}
+              step={0.05}
+              format={(v) => v.toFixed(2)}
+              onChange={(expo) => setThrottle({ expo })}
+            />
+            <Slider
+              label="Limit"
+              hint="Caps full stick. 80 % tames a strong quad."
+              value={throttle.limit}
+              min={0.3}
+              max={1}
+              step={0.05}
+              format={(v) => `${Math.round(v * 100)} %`}
+              onChange={(limit) => setThrottle({ limit })}
+            />
+            <label className="inline">
+              <input type="checkbox" checked={settings.batterySag} onChange={(e) => settings.setBatterySag(e.currentTarget.checked)} />
+              Battery sag — voltage drops under load and over the pack (R = fresh pack)
+            </label>
+          </section>
+        </>
+      )}
 
       <section className="card">
-        <header className="card-head">
-          <h2>Throttle</h2>
-          <button type="button" className="link" onClick={() => settings.setThrottle(profile.id, null)}>
-            Reset
-          </button>
-        </header>
-        <ThrottlePreview curve={throttle} hover={hover} />
-        <Slider
-          label="Mid"
-          hint="Stick point the expo centres on. Put it at your hover."
-          value={throttle.mid}
-          min={0.2}
-          max={0.8}
-          step={0.01}
-          format={(v) => `${Math.round(v * 100)} %`}
-          onChange={(mid) => setThrottle({ mid })}
-        />
-        <button type="button" onClick={() => setThrottle({ mid: Math.round(hover * 100) / 100 })}>
-          Match hover ({Math.round(hover * 100)} %)
-        </button>
-        <Slider
-          label="Expo"
-          hint="Flattens the curve around Mid: finer altitude control, softer punch."
-          value={throttle.expo}
-          min={0}
-          max={1}
-          step={0.05}
-          format={(v) => v.toFixed(2)}
-          onChange={(expo) => setThrottle({ expo })}
-        />
-        <Slider
-          label="Limit"
-          hint="Caps full stick. 80 % tames a strong quad."
-          value={throttle.limit}
-          min={0.3}
-          max={1}
-          step={0.05}
-          format={(v) => `${Math.round(v * 100)} %`}
-          onChange={(limit) => setThrottle({ limit })}
-        />
-        <label className="inline">
-          <input type="checkbox" checked={settings.batterySag} onChange={(e) => settings.setBatterySag(e.currentTarget.checked)} />
-          Battery sag — voltage drops under load and over the pack (R = fresh pack)
-        </label>
-      </section>
-
-      <section className="card">
-        <h2>Camera</h2>
+        <h2>{cinematic ? 'Gimbal & Camera' : 'Camera'}</h2>
         <div className="seg" role="radiogroup" aria-label="View">
           <button type="button" aria-pressed={settings.view === 'fpv'} onClick={() => settings.setView('fpv')}>
-            FPV
+            {cinematic ? 'Camera' : 'FPV'}
           </button>
           <button type="button" aria-pressed={settings.view === 'chase'} onClick={() => settings.setView('chase')}>
             3rd person (V)
           </button>
         </div>
-        <label className="field wide">
-          <span>Uptilt {Math.round(activeTilt(settings))}°</span>
-          <input type="range" min={0} max={50} step={1} value={activeTilt(settings)} onChange={(e) => settings.setCameraTilt(e.currentTarget.valueAsNumber)} />
-        </label>
-        <label className="field wide">
-          <span>FOV {settings.fov}° (horizontal)</span>
-          <input type="range" min={80} max={150} step={1} value={settings.fov} onChange={(e) => settings.setFov(e.currentTarget.valueAsNumber)} />
-        </label>
-        <Slider
-          label="Fisheye"
-          hint="Barrel lens like a real FPV camera: magnified centre, squeezed racing edges, black corners."
-          value={settings.fisheye}
-          min={0}
-          max={1}
-          step={0.05}
-          format={(v) => (v === 0 ? 'off' : v.toFixed(2))}
-          onChange={settings.setFisheye}
-        />
-        <label className="inline">
-          <input type="checkbox" checked={settings.motionBlur} onChange={(e) => settings.setMotionBlur(e.currentTarget.checked)} />
-          Speed blur at the edges
-        </label>
+
+        {cinematic ? (
+          <>
+            <div className="seg" role="radiogroup" aria-label="Gimbal mode">
+              <button
+                type="button"
+                aria-pressed={settings.gimbalMode === 'follow'}
+                onClick={() => settings.setGimbalMode('follow')}
+              >
+                Follow (stabilized)
+              </button>
+              <button
+                type="button"
+                aria-pressed={settings.gimbalMode === 'fpv'}
+                onClick={() => settings.setGimbalMode('fpv')}
+              >
+                FPV (banked)
+              </button>
+            </div>
+            <div className="seg" role="radiogroup" aria-label="Digital zoom">
+              {([1, 2, 3] as const).map((z) => (
+                <button key={z} type="button" aria-pressed={settings.cameraZoom === z} onClick={() => settings.setCameraZoom(z)}>
+                  {z}×
+                </button>
+              ))}
+            </div>
+            <label className="inline">
+              <input
+                type="checkbox"
+                checked={settings.gimbalVertical}
+                onChange={(e) => settings.setGimbalVertical(e.currentTarget.checked)}
+              />
+              True Vertical 9:16 shooting
+            </label>
+            <label className="inline">
+              <input
+                type="checkbox"
+                checked={settings.compositionGrid}
+                onChange={(e) => settings.setCompositionGrid(e.currentTarget.checked)}
+              />
+              Composition grid (rule of thirds)
+            </label>
+          </>
+        ) : (
+          <>
+            <label className="field wide">
+              <span>Uptilt {Math.round(activeTilt(settings))}°</span>
+              <input
+                type="range"
+                min={0}
+                max={50}
+                step={1}
+                value={activeTilt(settings)}
+                onChange={(e) => settings.setCameraTilt(e.currentTarget.valueAsNumber)}
+              />
+            </label>
+            <label className="field wide">
+              <span>FOV {settings.fov}° (horizontal)</span>
+              <input
+                type="range"
+                min={80}
+                max={150}
+                step={1}
+                value={settings.fov}
+                onChange={(e) => settings.setFov(e.currentTarget.valueAsNumber)}
+              />
+            </label>
+            <Slider
+              label="Fisheye"
+              hint="Barrel lens like a real FPV camera: magnified centre, squeezed racing edges, black corners."
+              value={settings.fisheye}
+              min={0}
+              max={1}
+              step={0.05}
+              format={(v) => (v === 0 ? 'off' : v.toFixed(2))}
+              onChange={settings.setFisheye}
+            />
+            <label className="inline">
+              <input type="checkbox" checked={settings.motionBlur} onChange={(e) => settings.setMotionBlur(e.currentTarget.checked)} />
+              Speed blur at the edges
+            </label>
+          </>
+        )}
+
         <label className="inline">
           <input type="checkbox" checked={settings.sound} onChange={(e) => settings.setSound(e.currentTarget.checked)} />
           Motor sound
@@ -357,14 +506,14 @@ export function SettingsPanel({ onCalibrate }: { onCalibrate: (view: Calibration
       </section>
 
       <section className="card">
-        <h2>Controller</h2>
+        <h2>Controller & Touch</h2>
         <label className="field wide">
           <span>Input</span>
           <select
             value={settings.padIndex ?? ''}
             onChange={(e) => settings.setPadIndex(e.currentTarget.value === '' ? null : Number(e.currentTarget.value))}
           >
-            <option value="">Keyboard</option>
+            <option value="">Keyboard / Touch</option>
             {pads.map((p) => (
               <option key={p.index} value={p.index}>
                 {p.id}
@@ -388,9 +537,98 @@ export function SettingsPanel({ onCalibrate }: { onCalibrate: (view: Calibration
             </span>
           </div>
         )}
-        <p className="keys">
-          <kbd>R</kbd> reset · <kbd>T</kbd> turtle (flip over) · <kbd>Space</kbd> arm (switch mode) · <kbd>M</kbd> mode · <kbd>V</kbd> FPV / 3rd person · <kbd>W</kbd>/<kbd>S</kbd> throttle · <kbd>A</kbd>/<kbd>D</kbd> yaw · arrows pitch/roll. Keys work with a radio plugged in: the last one you touch flies.
-        </p>
+
+        <label className="field wide">
+          <span>On-screen Joysticks</span>
+          <div className="seg" role="radiogroup" aria-label="On-screen joysticks">
+            {(
+              [
+                ['auto', 'Auto'],
+                ['on', 'On'],
+                ['off', 'Off'],
+              ] as const
+            ).map(([t, label]) => (
+              <button key={t} type="button" aria-pressed={settings.touchControls === t} onClick={() => settings.setTouchControls(t)}>
+                {label}
+              </button>
+            ))}
+          </div>
+        </label>
+
+        <label className="field wide">
+          <span>Mobile Layout</span>
+          <div className="seg" role="radiogroup" aria-label="Mobile layout">
+            <button type="button" aria-pressed={settings.mobileLayout === 'auto'} onClick={() => settings.setMobileLayout('auto')}>
+              Auto (NDS)
+            </button>
+            <button type="button" aria-pressed={settings.mobileLayout === 'deck'} onClick={() => settings.setMobileLayout('deck')}>
+              Deck
+            </button>
+            <button type="button" aria-pressed={settings.mobileLayout === 'overlay'} onClick={() => settings.setMobileLayout('overlay')}>
+              Overlay
+            </button>
+          </div>
+        </label>
+
+        <label className="field wide">
+          <span>Stick Grip</span>
+          <div className="seg" role="radiogroup" aria-label="Stick grip">
+            <button type="button" aria-pressed={settings.touchGrip === 'thumb'} onClick={() => settings.setTouchGrip('thumb')}>
+              Thumb
+            </button>
+            <button type="button" aria-pressed={settings.touchGrip === 'pinch'} onClick={() => settings.setTouchGrip('pinch')}>
+              Pinch
+            </button>
+          </div>
+        </label>
+
+        <label className="field wide">
+          <span>Stick Layout</span>
+          <div className="seg" role="radiogroup" aria-label="Stick layout">
+            <button type="button" aria-pressed={settings.stickLayout === 'mode2'} onClick={() => settings.setStickLayout('mode2')}>
+              Mode 2
+            </button>
+            <button type="button" aria-pressed={settings.stickLayout === 'mode1'} onClick={() => settings.setStickLayout('mode1')}>
+              Mode 1
+            </button>
+          </div>
+        </label>
+
+        {!cinematic && (
+          <label className="field wide">
+            <span>Touch Throttle</span>
+            <div className="seg" role="radiogroup" aria-label="Touch throttle">
+              <button
+                type="button"
+                aria-pressed={settings.touchThrottleSpring === 'held'}
+                onClick={() => settings.setTouchThrottleSpring('held')}
+              >
+                Held (radio)
+              </button>
+              <button
+                type="button"
+                aria-pressed={settings.touchThrottleSpring === 'center'}
+                onClick={() => settings.setTouchThrottleSpring('center')}
+              >
+                Centered
+              </button>
+            </div>
+          </label>
+        )}
+
+        {cinematic ? (
+          <p className="keys">
+            <kbd>Space</kbd> take off / land · <kbd>W</kbd>/<kbd>S</kbd> climb / descend · <kbd>A</kbd>/<kbd>D</kbd> yaw · arrows fly ·{' '}
+            <kbd>Q</kbd>/<kbd>Z</kbd> or scroll gimbal · <kbd>C</kbd> 0° / −90° · <kbd>H</kbd> RTH · <kbd>M</kbd> C/N/S ·{' '}
+            <kbd>V</kbd> camera / 3rd person · <kbd>R</kbd> reset.
+          </p>
+        ) : (
+          <p className="keys">
+            <kbd>R</kbd> reset · <kbd>T</kbd> turtle (flip over) · <kbd>Space</kbd> arm (switch mode) · <kbd>M</kbd> mode · <kbd>V</kbd> FPV /
+            3rd person · <kbd>W</kbd>/<kbd>S</kbd> throttle · <kbd>A</kbd>/<kbd>D</kbd> yaw · arrows pitch/roll. Radio, keyboard and touch are all
+            live: the last one you touch flies.
+          </p>
+        )}
       </section>
     </>
   )

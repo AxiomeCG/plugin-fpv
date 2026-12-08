@@ -11,7 +11,29 @@ import type { Quat, Vec3 } from './math'
  */
 
 /** 'angle' is Betaflight's name; the UI calls it Level, as Liftoff does. */
-export type FlightMode = 'acro' | 'angle'
+export type FlightMode = 'acro' | 'angle' | 'gps'
+export type DroneCategory = 'fpv' | 'cinematic'
+export type CinematicMode = 'cine' | 'normal' | 'sport'
+export type GimbalMode = 'follow' | 'fpv'
+export type CinematicModeSpec = {
+  maxHorizSpeed: number
+  maxAscent: number
+  maxDescent: number
+  maxTiltDeg: number
+  maxYawDeg: number
+  accelTime: number
+  brakeDecel: number
+  stickExpo: number
+  obstacleBrake: boolean
+}
+export type GimbalSpec = { minPitchDeg: number; maxPitchDeg: number; maxSpeedDeg: number; supportsVertical: boolean }
+export type CinematicSpec = {
+  modes: Record<CinematicMode, CinematicModeSpec>
+  gimbal: GimbalSpec
+  obstacleStopDist: number
+  obstacleWarnDist: number
+}
+export type ObstacleReadings = Record<'front' | 'back' | 'left' | 'right' | 'up' | 'down', number>
 
 /** Normalised stick positions after calibration. */
 export type Sticks = {
@@ -168,7 +190,10 @@ export type DroneProfile = {
   rates: RateProfile
   battery: BatterySpec
   /** Look of the third-person model: props in ducts, or an open X frame. */
-  style: 'ducted' | 'open'
+  category: DroneCategory
+  fov: number
+  cinematic?: CinematicSpec
+  style: 'ducted' | 'open' | 'cinematic'
   /** Accent colour of the model (ducts / arms). */
   color: string
   /** Level ("angle") mode: max tilt, degrees, and self-level strength, 1/s. */

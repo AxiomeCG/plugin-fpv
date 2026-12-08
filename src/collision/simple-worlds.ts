@@ -31,8 +31,18 @@ export function floorWorld(height = 0): FlightWorld {
  * deepest face contact, which is what a sphere in a room corner needs to slide
  * out along one face at a time.
  */
+const AXES = ['x', 'y', 'z'] as const
+
 export function boxRoomWorld(min: Vec3, max: Vec3): FlightWorld {
   return {
+    raycast(origin, direction, far) {
+      let distance = Infinity
+      for (const axis of AXES) {
+        const d = direction[axis]
+        if (d !== 0) distance = Math.min(distance, ((d > 0 ? max : min)[axis] - origin[axis]) / d)
+      }
+      return distance >= 0 && distance <= far ? distance : Infinity
+    },
     contact(c: Vec3, r: number, out: Contact): boolean {
       let best = 0
       const test = (depth: number, nx: number, ny: number, nz: number) => {

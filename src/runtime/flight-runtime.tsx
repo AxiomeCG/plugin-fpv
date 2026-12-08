@@ -20,6 +20,8 @@ export type FlightRuntimeProps = {
    * post-processing (the Pascal viewer) must leave it off.
    */
   lens?: boolean
+  /** Base URL for cinematic 3D model GLBs (defaults to `/models/dji-mini-4-pro`). */
+  modelBaseUrl?: string
 }
 
 /**
@@ -28,7 +30,7 @@ export type FlightRuntimeProps = {
  * The Pascal editor uses `PascalFlight` instead, which takes the host's
  * camera, keyboard and frame loop for the duration of a flight.
  */
-export function FlightRuntime({ world, spawn, onSession, paused = false, lens = false }: FlightRuntimeProps) {
+export function FlightRuntime({ world, spawn, onSession, paused = false, lens = false, modelBaseUrl }: FlightRuntimeProps) {
   const webgl = useThree((s) => (s.gl as { isWebGLRenderer?: boolean }).isWebGLRenderer === true)
   const session = useMemo(() => new FlightSession(activeProfile(useFpv.getState()), spawn), [spawn])
 
@@ -42,7 +44,7 @@ export function FlightRuntime({ world, spawn, onSession, paused = false, lens = 
 
   return (
     <>
-      <DroneModel session={session} />
+      <DroneModel session={session} modelBaseUrl={modelBaseUrl} />
       {lens && webgl ? <FisheyePass session={session} /> : null}
     </>
   )

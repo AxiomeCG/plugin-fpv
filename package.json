@@ -2,7 +2,7 @@
   "name": "@pascal-app/plugin-fpv",
   "version": "0.0.1",
   "private": true,
-  "description": "FPV drone flight simulator for Pascal: fly Tiny Whoops and freestyle quads through your buildings, scans, and digital twins.",
+  "description": "FPV and cinematic drone flight simulator for Pascal: fly Tiny Whoops, Cinewhoops, 5\" freestyle quads, and DJI Mini 4 Pro through buildings, scans, and digital twins on desktop and mobile.",
   "license": "MIT",
   "type": "module",
   "main": "./src/index.ts",

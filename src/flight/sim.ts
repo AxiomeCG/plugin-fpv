@@ -24,7 +24,10 @@ import { rateSetpoint } from './rates'
 import { Telemetry } from './telemetry'
 import { applyThrottleCurve, LINEAR_THROTTLE } from './throttle'
 import type {
+  CinematicMode,
   Contact,
+  GimbalMode,
+  ObstacleReadings,
   CrashEvent,
   DroneProfile,
   FlightMode,
@@ -52,13 +55,24 @@ export type FlightSimOptions = {
   telemetryEvery?: number
 }
 
+const FORWARD = vec3(0, 0, -1)
+const SENSORS = ['front', 'back', 'right', 'left', 'up', 'down'] as const
+function pilotAxis(raw: number, deadband: number, expo: number): number {
+  const s = Math.sign(raw) * Math.max(0, Math.abs(raw) - deadband) / (1 - deadband)
+  return s * (1 - expo + expo * s * s)
+}
+function safeSpeed(distance: number, stop: number, decel: number): number {
+  // Reserve time for the velocity loop and the airframe to reverse tilt.
+  const gap = Math.max(0, distance - stop)
+  return Math.sqrt(decel * decel + 2 * decel * gap) - decel
+}
 const WORLD_UP: Vec3 = { x: 0, y: 1, z: 0 }
 /** Body-up · world-up above which turtle mode considers the frame righted. */
 const TURTLE_UPRIGHT = 0.85
 /** Give up a flip that is not happening (stuck in a corner), s. */
 const TURTLE_TIMEOUT = 4
 /** Props spinning backwards push far less than forwards. */
-const REVERSE_EFFICIENCY = 0.6
+const REVERSE_EFFICIENCY = 0.55
 /** Motor pairs turtle mode can drive: the two motors on one side. */
 const TURTLE_SIDES = ['left', 'right', 'front', 'back'] as const
 type TurtleSide = (typeof TURTLE_SIDES)[number]
@@ -92,6 +106,28 @@ export class FlightSim {
     angularVelocity: vec3(),
     motorSpeed: [0, 0, 0, 0],
   }
+  cinematicMode: CinematicMode = 'normal'
+  obstacleAvoidance = true
+  gimbalPitch = 0
+  gimbalTargetPitch = 0
+  gimbalVertical = false
+  gimbalMode: GimbalMode = 'follow'
+  readonly homePosition = vec3()
+  rthActive = false
+  autoTakeoffTarget: number | null = null
+  autoLanding = false
+  obstacleBraking = false
+  readonly obstacles: ObstacleReadings = { front: Infinity, back: Infinity, left: Infinity, right: Infinity, up: Infinity, down: Infinity }
+  private readonly clearance = { ...this.obstacles }
+  private holdAlt = NaN
+  private holdX = NaN
+  private holdZ = NaN
+  private verticalIntegral = 0
+  private touchdown = 0
+  private returnHeight = 0
+  private returnClimb = false
+  private sensorTime = 0
+  private readonly demand = vec3()
   armed = false
   /**
    * Impacts never count as crashes: the frame still bounces and tumbles, but
@@ -171,7 +207,7 @@ export class FlightSim {
     this.gravity = options.gravity ?? 9.81
     // Sticks arrive once per rendered frame (16.7 ms at 60 Hz): smooth over
     // about a frame so the setpoint ramps instead of stair-stepping.
-    this.rcSmoothing = options.rcSmoothing ?? 0.02
+    this.rcSmoothing = options.rcSmoothing ?? 0.012
     this.telemetryEvery = options.telemetryEvery ?? 4
     this.telemetry = new Telemetry(1024)
     this.setProfile(profile)
@@ -179,6 +215,14 @@ export class FlightSim {
 
   /** Swap airframe. Re-derives the mixer and a model-based PID tune. */
   setProfile(profile: DroneProfile, rates: RateProfile = profile.rates): void {
+    if (this.profile === profile) {
+      this.rates = rates
+      return
+    }
+    if (profile.category === 'cinematic') this.mode = 'gps'
+    else if (this.mode === 'gps') this.mode = 'acro'
+    this.sticks.throttle = this.mode === 'gps' ? 0.5 : 0
+    this.clearNavigation()
     this.profile = profile
     this.rates = rates
     this.table = buildMixTable(profile)
@@ -186,6 +230,56 @@ export class FlightSim {
     this.bounding = boundingRadius(profile)
     this.maxAccel = (profile.motors.length * profile.maxThrustPerMotor) / profile.mass
     if (this.battery?.spec !== profile.battery) this.battery = new Battery(profile.battery)
+  }
+
+  private clearNavigation(): void {
+    this.rthActive = this.autoLanding = this.obstacleBraking = false
+    this.autoTakeoffTarget = null
+    this.holdX = this.holdZ = this.holdAlt = NaN
+    this.verticalIntegral = this.touchdown = this.sensorTime = 0
+    this.gimbalPitch = this.gimbalTargetPitch = 0
+    setVec3(this.demand, 0, 0, 0)
+    for (const key of SENSORS) this.obstacles[key] = Infinity
+  }
+
+  setGimbalPitch(deg: number): void {
+    const g = this.profile.cinematic?.gimbal
+    if (g) this.gimbalTargetPitch = clamp(deg, g.minPitchDeg, g.maxPitchDeg)
+  }
+
+  nudgeGimbal(rateNormalized: number, dt: number): void {
+    const g = this.profile.cinematic?.gimbal
+    if (g) this.setGimbalPitch(this.gimbalTargetPitch + clamp(rateNormalized, -1, 1) * g.maxSpeedDeg * dt * (this.cinematicMode === 'cine' ? 0.5 : 1))
+  }
+
+  toggleGimbalVertical(): boolean {
+    if (this.profile.cinematic?.gimbal.supportsVertical) this.gimbalVertical = !this.gimbalVertical
+    return this.gimbalVertical
+  }
+
+  requestTakeoff(height = 1.2): boolean {
+    if (this.mode !== 'gps' || !this.setArmed(true)) return false
+    this.rthActive = this.autoLanding = false
+    this.autoTakeoffTarget = this.state.position.y + height
+    return true
+  }
+
+  requestLand(): void {
+    if (this.mode !== 'gps' || !this.armed) return
+    this.rthActive = false
+    this.autoTakeoffTarget = null
+    this.autoLanding = true
+  }
+
+  toggleRth(): boolean {
+    if (this.mode !== 'gps' || !this.armed) return false
+    this.rthActive = !this.rthActive
+    this.autoTakeoffTarget = null
+    this.autoLanding = false
+    const p = this.state.position
+    this.returnClimb = Math.hypot(p.x - this.homePosition.x, p.z - this.homePosition.z) > 2
+    this.returnHeight = this.returnClimb ? Math.max(p.y, this.homePosition.y + 6) : p.y
+    return this.rthActive
   }
 
   setSticks(sticks: Sticks): void {
@@ -202,10 +296,12 @@ export class FlightSim {
   setArmed(armed: boolean): boolean {
     if (!armed) {
       this.armed = false
+      this.rthActive = this.autoLanding = this.obstacleBraking = false
+      this.autoTakeoffTarget = null
       return false
     }
     if (this.armed) return true
-    if (this.sticks.throttle > 0.05 || this.crash) return false
+    if ((this.mode !== 'gps' && this.sticks.throttle > 0.05) || this.crash) return false
     this.armed = true
     this.resetControllers()
     return true
@@ -236,6 +332,9 @@ export class FlightSim {
   /** Place the drone at rest, level, facing `heading` (radians about +y; 0 = −z). */
   reset(position: Vec3, heading = 0): void {
     const s = this.state
+    copyVec3(this.homePosition, position)
+    this.clearNavigation()
+    if (this.mode === 'gps') this.sticks.throttle = 0.5
     copyVec3(s.position, position)
     setVec3(s.velocity, 0, 0, 0)
     setVec3(s.angularVelocity, 0, 0, 0)
@@ -354,13 +453,163 @@ export class FlightSim {
     this.target[1] = clamp(k * (this.sticks.pitch * limit - pitch), -maxRate, maxRate)
   }
 
+  private sense(world: FlightWorld, fx: number, fz: number, warning: number, far: number): void {
+    for (const key of SENSORS) {
+      switch (key) {
+        case 'front': setVec3(this.probe, fx, 0, fz); break
+        case 'back': setVec3(this.probe, -fx, 0, -fz); break
+        case 'right': setVec3(this.probe, -fz, 0, fx); break
+        case 'left': setVec3(this.probe, fz, 0, -fx); break
+        case 'up': setVec3(this.probe, 0, 1, 0); break
+        case 'down': setVec3(this.probe, 0, -1, 0); break
+      }
+      const distance = world.raycast?.(this.state.position, this.probe, far) ?? Infinity
+      this.clearance[key] = distance
+      this.obstacles[key] = distance <= warning ? distance : Infinity
+    }
+  }
+
+  private gpsTarget(dt: number, world: FlightWorld): number {
+    const p = this.profile
+    const spec = p.cinematic!
+    const mode = spec.modes[this.cinematicMode]
+    const { velocity: v, position: pos, attitude } = this.state
+    const nose = rotate(this.probe, attitude, FORWARD)
+    const length = Math.max(1e-8, Math.hypot(nose.x, nose.z))
+    const fx = nose.x / length, fz = nose.z / length
+    if ((this.sensorTime -= dt) <= 0) {
+      // Include attitude response time and tilt-limited stopping distance at cruise.
+      const speed = Math.hypot(v.x, v.y, v.z)
+      const braking = Math.min(mode.brakeDecel, this.gravity * Math.tan(mode.maxTiltDeg * DEG))
+      const warn = spec.obstacleWarnDist + 1
+      this.sense(world, fx, fz, warn, Math.max(warn, spec.obstacleStopDist + 2 * speed + speed * speed / braking))
+      this.sensorTime += 0.03
+    }
+    const slew = spec.gimbal.maxSpeedDeg * dt
+    this.gimbalPitch += clamp(this.gimbalTargetPitch - this.gimbalPitch, -slew, slew)
+    const climb = pilotAxis(2 * this.sticks.throttle - 1, 0.06, 0)
+    const fwd = pilotAxis(this.sticks.pitch, 0.04, mode.stickExpo)
+    const right = pilotAxis(this.sticks.roll, 0.04, mode.stickExpo)
+    const yaw = pilotAxis(this.sticks.yaw, 0.04, mode.stickExpo)
+    if (Math.max(Math.abs(climb), Math.abs(this.sticks.pitch), Math.abs(this.sticks.roll), Math.abs(this.sticks.yaw)) > 0.15) {
+      this.rthActive = this.autoLanding = false
+      this.autoTakeoffTarget = null
+    }
+    const manualLand = climb < -0.7
+    if (this.armed && (this.autoLanding || manualLand) && this.inContact && Math.abs(v.y) < (manualLand ? 0.2 : 0.15)) {
+      this.touchdown += dt
+      if (this.touchdown >= (manualLand ? 0.7 : 0.4)) {
+        this.setArmed(false)
+        this.autoLanding = false
+      }
+    } else this.touchdown = 0
+    if (!this.armed) {
+      this.obstacleBraking = false
+      this.holdAlt = this.holdX = this.holdZ = NaN
+      this.verticalIntegral = 0
+      this.target.fill(0)
+      setVec3(this.demand, 0, 0, 0)
+      return 0
+    }
+
+    const norm = Math.max(1, Math.hypot(fwd, right))
+    let vf = fwd * mode.maxHorizSpeed / norm, vr = right * mode.maxHorizSpeed / norm
+    let vu = climb * (1 - mode.stickExpo + mode.stickExpo * climb * climb) * (climb >= 0 ? mode.maxAscent : mode.maxDescent)
+    if (this.rthActive) {
+      const dx = this.homePosition.x - pos.x, dz = this.homePosition.z - pos.z
+      const distance = Math.hypot(dx, dz)
+      if (pos.y >= this.returnHeight - 0.15) this.returnClimb = false
+      const gain = this.returnClimb ? 0 : Math.min(0.65, Math.min(8, mode.maxHorizSpeed) / Math.max(distance, 0.01))
+      vf = gain * (dx * fx + dz * fz)
+      vr = gain * (-dx * fz + dz * fx)
+      vu = (this.returnHeight - pos.y) * 2
+      this.holdX = this.holdAlt = NaN
+      if (distance < 0.4 && !this.returnClimb && Math.hypot(v.x, v.z) < 0.4) {
+        this.requestLand()
+        this.holdX = this.homePosition.x
+        this.holdZ = this.homePosition.z
+      }
+    } else {
+      if (fwd || right) this.holdX = NaN
+      else {
+        if (!Number.isFinite(this.holdX) && Math.hypot(v.x, v.z) < 0.25) {
+          this.holdX = pos.x
+          this.holdZ = pos.z
+        }
+        if (Number.isFinite(this.holdX)) {
+          const dx = this.holdX - pos.x, dz = this.holdZ - pos.z
+          vf = dx * fx + dz * fz
+          vr = -dx * fz + dz * fx
+        }
+      }
+      if (this.autoLanding) vu = this.obstacles.down < 1 ? -0.6 : -1.5
+      else if (this.autoTakeoffTarget !== null) {
+        this.holdAlt = this.autoTakeoffTarget
+        vu = (this.holdAlt - pos.y) * 1.8
+        if (Math.abs(this.holdAlt - pos.y) < 0.1) this.autoTakeoffTarget = null
+      } else if (climb) this.holdAlt = NaN
+      else {
+        if (!Number.isFinite(this.holdAlt) && Math.abs(v.y) < 0.25) this.holdAlt = pos.y
+        if (Number.isFinite(this.holdAlt)) vu = (this.holdAlt - pos.y) * 2.5
+      }
+    }
+    // A held descent stick is also the landing command. Taper sink speed
+    // above the skids so the touchdown timer sees a settled contact.
+    if (manualLand && Number.isFinite(this.obstacles.down)) {
+      vu = Math.max(vu, -Math.max(0.45, this.obstacles.down * 0.9))
+    }
+    vu = clamp(vu, -mode.maxDescent, mode.maxAscent)
+    const a = 1 - Math.exp(-dt / mode.accelTime)
+    this.demand.x += (vr - this.demand.x) * a
+    this.demand.z += (vf - this.demand.z) * a
+    vf = this.demand.z
+    vr = this.demand.x
+    if (this.obstacleAvoidance && mode.obstacleBrake) {
+      const vf0 = vf, vr0 = vr, vu0 = vu
+      const stop = spec.obstacleStopDist
+      const decel = Math.min(mode.brakeDecel, this.gravity * Math.tan(mode.maxTiltDeg * DEG) * 0.65)
+      const clearance = this.clearance
+      vf = clamp(vf, -safeSpeed(clearance.back, stop, decel), safeSpeed(clearance.front, stop, decel))
+      vr = clamp(vr, -safeSpeed(clearance.left, stop, decel), safeSpeed(clearance.right, stop, decel))
+      vu = Math.min(vu, safeSpeed(clearance.up, stop, decel))
+      this.obstacleBraking = Math.abs(vf - vf0) > 0.05 || Math.abs(vr - vr0) > 0.05 || Math.abs(vu - vu0) > 0.05
+    } else {
+      this.obstacleBraking = false
+    }
+    const drag = dragForce(p, this.state, this.drag)
+    const ay = clamp((vu - v.y) * 4.5, -0.6 * this.gravity, 1.4 * this.gravity)
+    if (!this.inContact) this.verticalIntegral = clamp(this.verticalIntegral + (vu - v.y) * dt, -3, 3)
+    const vertical = Math.max(1, this.gravity + ay + this.verticalIntegral - drag.y / p.mass)
+    const af = clamp((vf - v.x * fx - v.z * fz) * 2, -mode.brakeDecel, mode.brakeDecel) - (drag.x * fx + drag.z * fz) / p.mass
+    const ar = clamp((vr + v.x * fz - v.z * fx) * 2, -mode.brakeDecel, mode.brakeDecel) - (-drag.x * fz + drag.z * fx) / p.mass
+    const pitch = Math.atan2(af, vertical), roll = Math.atan2(ar, vertical)
+    const scale = Math.min(1, mode.maxTiltDeg * DEG / Math.max(1e-8, Math.hypot(pitch, roll)))
+    const up = rotateInverse(this.upBody, attitude, WORLD_UP)
+    this.target[0] = (roll * scale - Math.atan2(-up.x, up.y)) * p.angleStrength / DEG
+    this.target[1] = (pitch * scale - Math.atan2(up.z, up.y)) * p.angleStrength / DEG
+    this.target[2] = yaw * mode.maxYawDeg
+    const thrust = p.mass * vertical / Math.max(0.5, up.y)
+    // Invert the same pitch-speed inflow model used by the rotor dynamics.
+    const inflow = dot(v, rotate(this.scratch, attitude, WORLD_UP)) / p.propPitchSpeed
+    const staticLoad = thrust / (4 * p.maxThrustPerMotor * this.groundEffect)
+    const rotor = Math.max(Math.sqrt(staticLoad / 1.25), (inflow + Math.sqrt(inflow * inflow + 4 * staticLoad)) / 2)
+    const speed = rotor / (this.batterySag ? this.battery.speedScale : 1)
+    return clamp((speed - p.motorIdle) / (1 - p.motorIdle), 0, 1)
+  }
+
   private substep(dt: number, world: FlightWorld): void {
     const p = this.profile
     const s = this.state
     const w = s.angularVelocity
 
     // 1. Setpoint: sticks → rates → first-order RC smoothing.
-    this.computeTarget()
+    let throttle: number
+    if (this.mode === 'gps' && p.cinematic) throttle = this.gpsTarget(dt, world)
+    else {
+      this.obstacleBraking = false
+      this.computeTarget()
+      throttle = applyThrottleCurve(this.sticks.throttle, this.throttleCurve)
+    }
     const a = 1 - Math.exp(-dt / this.rcSmoothing)
     for (let i = 0; i < 3; i++) this.setpoint[i]! += (this.target[i]! - this.setpoint[i]!) * a
 
@@ -372,7 +621,6 @@ export class FlightSim {
     const tz = updatePidAxis(this.gains.roll, this.pid.z, -spRoll * DEG, w.z, dt, integrate)
 
     // 3. Mixer (airmode) and motors.
-    const throttle = applyThrottleCurve(this.sticks.throttle, this.throttleCurve)
     if (this.turtle) this.turtleMix(dt)
     else if (this.armed) mix(this.table, throttle, tx, ty, tz, this.commands)
     else {

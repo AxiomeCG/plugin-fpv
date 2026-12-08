@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { actualRate, betaflightRate, kissRate, MAX_RATE_DEG } from './rates'
+import { actualRate, betaflightRate, kissRate, curveRate, RATE_PRESETS, MAX_RATE_DEG } from './rates'
 
 describe('betaflight rates', () => {
   test('RC rate 1.0, no super rate, no expo is linear to 200 °/s', () => {
@@ -29,35 +29,33 @@ describe('kiss rates', () => {
   })
 })
 
-// Contract for the Actual rates curve you implement in rates.ts.
-// Run with `bun test --todo`; once they pass, bun tells you to drop `.todo`.
 describe('actual rates', () => {
   const center = 200
   const max = 670
   const sticks = Array.from({ length: 41 }, (_, i) => -1 + i * 0.05)
 
-  test.todo('is odd and zero at centre', () => {
+  test('is odd and zero at centre', () => {
     for (const expo of [0, 0.5, 1]) {
       expect(actualRate(0, center, max, expo)).toBeCloseTo(0)
       for (const s of sticks) expect(actualRate(-s, center, max, expo)).toBeCloseTo(-actualRate(s, center, max, expo))
     }
   })
 
-  test.todo('hits maxRate at full deflection', () => {
+  test('hits maxRate at full deflection', () => {
     for (const expo of [0, 0.5, 1]) {
       expect(actualRate(1, center, max, expo)).toBeCloseTo(max)
       expect(actualRate(-1, center, max, expo)).toBeCloseTo(-max)
     }
   })
 
-  test.todo('has slope centerSensitivity at centre', () => {
+  test('has slope centerSensitivity at centre', () => {
     const h = 1e-4
     for (const expo of [0, 0.5, 1]) {
       expect(actualRate(h, center, max, expo) / h).toBeCloseTo(center, 0)
     }
   })
 
-  test.todo('is monotonic', () => {
+  test('is monotonic', () => {
     for (const expo of [0, 0.5, 1]) {
       let previous = -Infinity
       for (const s of sticks) {
@@ -68,7 +66,16 @@ describe('actual rates', () => {
     }
   })
 
-  test.todo('more expo keeps half stick calmer', () => {
+  test('more expo keeps half stick calmer', () => {
     expect(actualRate(0.5, center, max, 0.8)).toBeLessThan(actualRate(0.5, center, max, 0))
   })
+})
+
+test('Actual rate limits and freestyle presets', () => {
+  expect(actualRate(0.5, 200, 150, 0.5)).toBe(100)
+  expect(actualRate(-1, 200, 4000, 0)).toBe(-MAX_RATE_DEG)
+  expect(actualRate(0.5, 200, 670, -1)).toBe(217.5)
+  expect(actualRate(0.5, 200, 670, 0.8)).toBeCloseTo(129.375)
+  expect(curveRate(1, RATE_PRESETS[1]!.rates.roll)).toBe(750)
+  expect(curveRate(1, RATE_PRESETS[2]!.rates.yaw)).toBe(700)
 })

@@ -3,7 +3,8 @@ import { boxRoomWorld, EMPTY_WORLD, floorWorld } from '../collision/simple-world
 import { groundEffectFactor } from './aero'
 import { DEG, quatFromAxisAngle, rotate, vec3 } from './math'
 import { hoverThrottle } from './motors'
-import { FREESTYLE_5, PROFILES, WHOOP_65 } from './profiles'
+import { CINEWHOOP_3, FREESTYLE_5, PROFILES, WHOOP_65 } from './profiles'
+import { curveRate } from './rates'
 import { FlightSim } from './sim'
 import type { DroneProfile, FlightWorld, Sticks } from './types'
 
@@ -21,6 +22,7 @@ function fly(sim: FlightSim, world: FlightWorld, seconds: number, sticks: Partia
 /** Armed in open sky at 10 m, level. */
 function airborne(profile: DroneProfile = WHOOP_65): FlightSim {
   const sim = new FlightSim(profile)
+  sim.mode = 'acro'
   sim.reset(vec3(0, 10, 0))
   sim.setSticks({ throttle: 0, roll: 0, pitch: 0, yaw: 0 })
   expect(sim.setArmed(true)).toBe(true)
@@ -56,10 +58,7 @@ describe('stick response (acro)', () => {
     test(`${profile.label}: full roll reaches 90 % of the setpoint quickly, without big overshoot`, () => {
       const sim = airborne(profile)
       fly(sim, EMPTY_WORLD, 0.3, { throttle: hoverThrottle(profile) })
-      const curve = profile.rates.roll
-      if (curve.kind !== 'betaflight') throw new Error('test assumes Betaflight rates')
-      // Full stick: 200 °/s × RC rate, boosted by 1 / (1 − super rate).
-      const targetRate = (200 * curve.rcRate) / (1 - curve.superRate)
+      const targetRate = curveRate(1, profile.rates.roll)
       let reached = Infinity
       let peak = 0
       fly(sim, EMPTY_WORLD, 0.25, { throttle: hoverThrottle(profile), roll: 1 }, (t) => {
@@ -67,8 +66,8 @@ describe('stick response (acro)', () => {
         peak = Math.max(peak, roll)
         if (roll >= 0.9 * targetRate && t < reached) reached = t
       })
-      expect(reached).toBeLessThan(0.12)
-      expect(peak).toBeLessThan(targetRate * 1.25)
+      expect(reached).toBeLessThan(profile === FREESTYLE_5 ? 0.1 : 0.12)
+      expect(peak).toBeLessThan(targetRate * (profile.category === 'fpv' ? 1.2 : 1.25))
     })
   }
 
@@ -146,7 +145,8 @@ describe('aerodynamics', () => {
 
   test('free fall with motors off reaches a bounded terminal velocity', () => {
     const sim = new FlightSim(WHOOP_65)
-    sim.reset(vec3(0, 1000, 0))
+    sim.mode = 'acro'
+  sim.reset(vec3(0, 1000, 0))
     fly(sim, EMPTY_WORLD, 10, {})
     const v = -sim.state.velocity.y
     expect(v).toBeGreaterThan(5)
@@ -281,4 +281,26 @@ describe('arming and collisions', () => {
       expect(position[axis]).toBeLessThan(max[axis])
     }
   })
+})
+
+test('full-throttle level-flight envelope and freestyle nose-down free fall', () => {
+  for (const [profile, min, max] of [[WHOOP_65, 38, 45], [CINEWHOOP_3, 72, 82], [FREESTYLE_5, 132, 155]] as const) {
+    // Bisect pitch until the equilibrium vertical speed is zero.
+    let low = 0, high = 90, kmh = 0
+    for (let i = 0; i < 10; i++) {
+      const sim = airborne(profile)
+      const angle = (low + high) / 2
+      Object.assign(sim.state.attitude, quatFromAxisAngle(vec3(1, 0, 0), -angle * DEG))
+      fly(sim, EMPTY_WORLD, 10, { throttle: 1 })
+      if (sim.state.velocity.y > 0) low = angle
+      else high = angle
+      kmh = -sim.state.velocity.z * 3.6
+    }
+    expect(kmh).toBeGreaterThan(min)
+    expect(kmh).toBeLessThan(max)
+  }
+  const sim = new FlightSim(FREESTYLE_5)
+  Object.assign(sim.state.attitude, quatFromAxisAngle(vec3(1, 0, 0), -Math.PI / 2))
+  fly(sim, EMPTY_WORLD, 30, {})
+  expect(-sim.state.velocity.y * 3.6).toBeGreaterThan(140)
 })

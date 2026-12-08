@@ -31,7 +31,7 @@ export function kissRate(stick: number, rcRate: number, rate: number, curve: num
  * Actual rates (Betaflight ≥ 4.2, the Liftoff/Velocidrone default for many
  * pilots): you set the feel at centre and the top rate directly, in °/s.
  *
- * Contract (checked by `rates.test.ts`, run `bun test --todo`):
+ * Contract (checked by `rates.test.ts`):
  *   - odd:            f(−s) = −f(s), f(0) = 0
  *   - centre:         slope at s = 0 is `centerSensitivity` (°/s per full stick)
  *   - ends:           f(±1) = ±maxRate
@@ -46,19 +46,25 @@ export function kissRate(stick: number, rcRate: number, rate: number, curve: num
  * @returns rotation rate, °/s
  */
 export function actualRate(stick: number, centerSensitivity: number, maxRate: number, expo: number): number {
-  // TODO(human): implement the Actual rates curve.
-  //
-  // Shape it as: a straight line through the centre with slope
-  // `centerSensitivity`, plus the remaining `maxRate − centerSensitivity`
-  // blended in by a curve g(stick) with g(0) = 0, g'(0) = 0, g(±1) = ±1.
-  // How g depends on `expo` is the pilot-feel decision: a higher power of
-  // |stick| keeps the centre calm longer. Clamp to ±MAX_RATE_DEG like the others.
-  void stick
-  void centerSensitivity
-  void maxRate
-  void expo
-  throw new Error('actualRate: TODO(human) — see src/flight/rates.ts')
+  const e = clamp(expo, 0, 1)
+  const shaped = Math.abs(stick) * (stick ** 5 * e + stick * (1 - e))
+  return clamp(stick * centerSensitivity + Math.max(0, maxRate - centerSensitivity) * shaped, -MAX_RATE_DEG, MAX_RATE_DEG)
 }
+
+export type RatePreset = { id: string; label: string; rates: RateProfile }
+
+function preset(id: string, label: string, rp: [number, number, number], y = rp): RatePreset {
+  const actual = ([centerSensitivity, maxRate, expo]: typeof rp): RateCurve => ({ kind: 'actual', centerSensitivity, maxRate, expo })
+  return { id, label, rates: { roll: actual(rp), pitch: actual(rp), yaw: actual(y) } }
+}
+
+export const RATE_PRESETS: readonly RatePreset[] = [
+  preset('betaflight-default', 'Betaflight 4.4 Default', [70, 670, 0]),
+  preset('liftoff-freestyle', 'Liftoff Freestyle', [120, 750, 0.25], [110, 650, 0.2]),
+  preset('uncrashed-freestyle', 'Uncrashed Freestyle', [150, 800, 0.35], [130, 700, 0.3]),
+  preset('whoop-indoor', 'Indoor Tiny Whoop', [100, 480, 0.35], [90, 360, 0.25]),
+  preset('cinewhoop-smooth', 'Cinewhoop Smooth', [80, 380, 0.45], [70, 280, 0.4]),
+]
 
 export function curveRate(stick: number, curve: RateCurve): number {
   switch (curve.kind) {

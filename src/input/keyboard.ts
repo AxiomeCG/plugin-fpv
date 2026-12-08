@@ -18,6 +18,8 @@ export class KeyboardSticks {
   /** Stick travel per second while a key is held. */
   slew = 4
   /** Throttle change per second while W / S is held. */
+  springThrottle = false
+  get gimbalRate(): number { return Number(this.down.has('KeyQ')) - Number(this.down.has('KeyZ')) }
   throttleRate = 0.6
 
   keyDown(code: string): void {
@@ -41,11 +43,14 @@ export class KeyboardSticks {
   update(dt: number): Sticks {
     const has = (code: string) => (this.down.has(code) ? 1 : 0)
     const s = this.sticks
-    s.throttle = Math.min(1, Math.max(0, s.throttle + (has('KeyW') - has('KeyS')) * this.throttleRate * dt))
     const toward = (value: number, target: number) => {
       const step = this.slew * dt
       return Math.abs(target - value) <= step ? target : value + Math.sign(target - value) * step
     }
+    const climb = has('KeyW') - has('KeyS')
+    s.throttle = this.springThrottle
+      ? toward(s.throttle, (1 + climb) / 2)
+      : Math.min(1, Math.max(0, s.throttle + climb * this.throttleRate * dt))
     s.roll = toward(s.roll, has('ArrowRight') - has('ArrowLeft'))
     s.pitch = toward(s.pitch, has('ArrowUp') - has('ArrowDown'))
     s.yaw = toward(s.yaw, has('KeyD') - has('KeyA'))
