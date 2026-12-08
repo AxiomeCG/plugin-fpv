@@ -1,5 +1,6 @@
 'use client'
 
+import { useEffect, useRef } from 'react'
 import { DroneHud } from '../hud/drone-hud'
 import { ControllerDeck, useMobileDeckMode, useTouchEnabled } from '../hud/touch-controls'
 import { useFlight } from './flight-store'
@@ -29,17 +30,33 @@ export function FlightOverlay() {
 
   const touchActive = useTouchEnabled()
   const mobileDeck = useMobileDeckMode(touchActive)
+  const dialogRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (phase !== 'flying') return
+    const focusDialog = () => dialogRef.current?.focus({ preventScroll: true })
+    focusDialog()
+    const raf = requestAnimationFrame(focusDialog)
+    return () => cancelAnimationFrame(raf)
+  }, [phase])
 
   if (phase !== 'flying' && !error) return null
 
   return (
     <div
+      ref={dialogRef}
       data-fpv-ui=""
+      data-fpv-flight-dialog={phase === 'flying' ? '' : undefined}
+      role={phase === 'flying' ? 'dialog' : undefined}
+      aria-modal={phase === 'flying' ? true : undefined}
+      aria-label={phase === 'flying' ? 'FPV Flight' : undefined}
+      tabIndex={phase === 'flying' ? -1 : undefined}
       style={{
         position: 'fixed',
         inset: 0,
         zIndex: OVERLAY_Z,
         pointerEvents: 'none',
+        outline: 'none',
         display: 'flex',
         flexDirection: 'column',
         fontFamily: 'ui-sans-serif, system-ui, -apple-system, sans-serif',

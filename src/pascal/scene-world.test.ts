@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial } from 'three'
-import { isNonSolid, isRenderedSurface, isTreeVisible, PASS_THROUGH } from './world-filters'
+import { isNonSolid, isRenderedSurface, isSolidSiteHorizon, isTreeVisible, PASS_THROUGH } from './world-filters'
 
 describe('scene-world filtering', () => {
   test('isTreeVisible rejects objects whose ancestor is hidden even when child visible=true', () => {
@@ -64,5 +64,24 @@ describe('scene-world filtering', () => {
     }
     expect(PASS_THROUGH.test('environment-exterior-ground')).toBe(false)
     expect(PASS_THROUGH.test('surroundings-house-neighborhood-box:paint')).toBe(false)
+  })
+
+  test('isSolidSiteHorizon keeps solid site horizon ground collidable while keeping veils/stripped strips non-solid', () => {
+    const solidHorizon = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial())
+    solidHorizon.userData = { pascalExport: 'strip', siteGround: 'solid', siteHorizon: true }
+    expect(isSolidSiteHorizon(solidHorizon)).toBe(true)
+    expect(isRenderedSurface(solidHorizon)).toBe(true)
+    expect(isNonSolid(solidHorizon)).toBe(false)
+
+    const veilHorizon = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial())
+    veilHorizon.userData = { pascalExport: 'strip', siteGround: 'veil', siteHorizon: true }
+    expect(isSolidSiteHorizon(veilHorizon)).toBe(false)
+    expect(isRenderedSurface(veilHorizon)).toBe(false)
+    expect(isNonSolid(veilHorizon)).toBe(true)
+
+    const plainStripped = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial())
+    plainStripped.userData = { pascalExport: 'strip' }
+    expect(isRenderedSurface(plainStripped)).toBe(false)
+    expect(isNonSolid(plainStripped)).toBe(true)
   })
 })

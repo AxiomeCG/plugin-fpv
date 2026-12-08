@@ -150,7 +150,7 @@ function Segmented<T extends string>({
               onClick={() => onChange(opt.value)}
               className={`rounded-lg px-2 py-1.5 text-[11px] font-medium transition-colors ${
                 active
-                  ? 'bg-background text-foreground shadow-xs ring-1 ring-border'
+                  ? 'bg-[#8b5cf6]/15 text-[#6d28d9] shadow-xs ring-1 ring-[#8b5cf6]/40 dark:bg-[#8b5cf6]/25 dark:text-[#c4b5fd]'
                   : 'text-sidebar-foreground/65 hover:text-sidebar-foreground'
               }`}
             >

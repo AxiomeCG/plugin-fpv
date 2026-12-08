@@ -24,15 +24,26 @@ export function isTreeVisible(object: Object3D): boolean {
 }
 
 /**
+ * True for Pascal's solid outer-horizon ground disc (`site/renderer.tsx`),
+ * tagged `pascalExport: 'strip'` only to stay out of GLB exports.
+ */
+export function isSolidSiteHorizon(mesh: Mesh): boolean {
+  const ud = mesh.userData as { siteGround?: unknown; siteHorizon?: unknown }
+  return ud.siteGround === 'solid' && ud.siteHorizon === true
+}
+
+/**
  * True when `mesh` belongs to a rendered surface layer (scene or batched wall)
  * and neither it nor any ancestor opts out (`noCollide`, `wallHidden`, `pascalExport: 'strip'`).
  */
 export function isRenderedSurface(mesh: Mesh): boolean {
   if (!mesh.layers.isEnabled(SCENE_LAYER) && !mesh.layers.isEnabled(BATCHED_LAYER)) return false
   if ((mesh.userData as { wallHidden?: boolean }).wallHidden === true) return false
+  const horizonSolid = isSolidSiteHorizon(mesh)
   for (let p: Object3D | null = mesh; p; p = p.parent) {
     const ud = p.userData as { noCollide?: boolean; pascalExport?: string }
-    if (ud.noCollide || ud.pascalExport === 'strip') return false
+    if (ud.noCollide) return false
+    if (ud.pascalExport === 'strip' && !(horizonSolid && p === mesh)) return false
   }
   return true
 }
@@ -46,6 +57,6 @@ export function isNonSolid(mesh: Mesh): boolean {
   return (
     SKIPPED_MESH_RE.test(mesh.name) ||
     isMaterialInvisible(mesh) ||
-    (mesh.userData as { pascalExport?: string }).pascalExport === 'strip'
+    ((mesh.userData as { pascalExport?: string }).pascalExport === 'strip' && !isSolidSiteHorizon(mesh))
   )
 }

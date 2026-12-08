@@ -66,8 +66,6 @@ type Restore = Array<() => void>
 /** Viewer store fields added in newer Pascal releases (optional across host versions). */
 type ViewerPreviewExtras = {
   hideLevelsAboveSelection?: boolean
-  showCeilingTops?: boolean
-  setShowCeilingTops?: (show: boolean) => void
   walkthroughMovement?: 'walk' | 'drone'
   setWalkthroughMovement?: (mode: 'walk' | 'drone') => void
 }
@@ -147,10 +145,6 @@ function prepareHost(restore: Restore): void {
   if (viewer.showMeasurements) {
     viewer.setShowMeasurements(false)
     restore.push(() => useViewer.getState().setShowMeasurements(true))
-  }
-  if (extras.setShowCeilingTops && !extras.showCeilingTops) {
-    extras.setShowCeilingTops(true)
-    restore.push(() => (useViewer.getState() as unknown as ViewerPreviewExtras).setShowCeilingTops?.(false))
   }
 
   const prevWalkthrough = viewer.walkthroughMode
@@ -244,7 +238,18 @@ function ActiveFlight({ modelBaseUrl }: { modelBaseUrl?: string }) {
     const restore: Restore = []
     const { gl } = get()
     const startCamera = get().camera as PerspectiveCamera
-    const startControls = get().controls as { getTarget?: (out: Vector3) => Vector3 } | null
+    const startControls = get().controls as {
+      getTarget?: (out: Vector3) => Vector3
+      setLookAt?: (
+        px: number,
+        py: number,
+        pz: number,
+        tx: number,
+        ty: number,
+        tz: number,
+        enableTransition?: boolean,
+      ) => void
+    } | null
     const savedTarget = startControls?.getTarget?.(new Vector3()) ?? startCamera.position.clone()
     const saved = {
       position: startCamera.position.clone(),
@@ -260,9 +265,40 @@ function ActiveFlight({ modelBaseUrl }: { modelBaseUrl?: string }) {
       camera.fov = saved.fov
       camera.near = saved.near
       camera.updateProjectionMatrix()
+      const controls = get().controls as {
+        setLookAt?: (
+          px: number,
+          py: number,
+          pz: number,
+          tx: number,
+          ty: number,
+          tz: number,
+          enableTransition?: boolean,
+        ) => void
+      } | null
+      controls?.setLookAt?.(
+        saved.position.x,
+        saved.position.y,
+        saved.position.z,
+        savedTarget.x,
+        savedTarget.y,
+        savedTarget.z,
+        false,
+      )
     })
     starvePointer(restore)
     immerse(gl.domElement, restore)
+
+    // Allow Escape to cancel flight even before FlightLoop finishes baking BVH.
+    const onSetupEscape = (e: KeyboardEvent) => {
+      if (e.code !== 'Escape') return
+      e.stopImmediatePropagation()
+      e.preventDefault()
+      useFlight.getState().land()
+    }
+    window.addEventListener('keydown', onSetupEscape, { capture: true })
+    const clearSetupEscape = () => window.removeEventListener('keydown', onSetupEscape, { capture: true })
+    restore.push(clearSetupEscape)
 
     // Let the host re-render in Preview / whole-building mode (all levels
     // stacked, full-height walls) and finish loading item models before baking
@@ -326,6 +362,7 @@ function ActiveFlight({ modelBaseUrl }: { modelBaseUrl?: string }) {
         camera.near = 0.01
         camera.updateProjectionMatrix()
         useFlight.getState().setSession(session)
+        clearSetupEscape()
         setReady({ session, scene })
       } catch (error) {
         useFlight.getState().setError(error instanceof Error ? error.message : String(error))
@@ -381,9 +418,12 @@ function FlightLoop({ ready, modelBaseUrl }: { ready: Ready; modelBaseUrl?: stri
   useEffect(() => () => void (ready.session.interactable = null), [ready])
   useFlightLoop(ready.session, ready.scene.world)
   useTunnelWatch(ready)
-  // Keyboard focus may still sit on the editor's Fly button; take it back.
+  // Keyboard focus sits inside the flight overlay dialog so host Escape handlers
+  // (e.g. closing the left sidebar panel) treat Escape as flight-owned, not panel-close.
   useEffect(() => {
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    const dialog = document.querySelector<HTMLElement>('[data-fpv-flight-dialog]')
+    if (dialog) dialog.focus({ preventScroll: true })
+    else if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
   }, [])
   return (
     <>
