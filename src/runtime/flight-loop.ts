@@ -7,7 +7,7 @@ import { CinematicCamera, type CinematicCameraSettings } from '../camera/cinemat
 import { applyFpvCamera } from '../camera/fpv-camera'
 import { EMPTY_WORLD } from '../collision/simple-worlds'
 import { shatterEvents } from '../fx/events'
-import type { CinematicMode, FlightWorld } from '../flight'
+import { type CinematicMode, type FlightWorld, hoverThrottleForBattery, stickForThrottle } from '../flight'
 import { activeProfile, activeRates, activeThrottle, activeTilt, useFpv } from '../store'
 import type { FlightSession } from './session'
 
@@ -225,12 +225,19 @@ export function useFlightLoop(session: FlightSession, world: FlightWorld | null,
     session.sim.obstacleAvoidance = settings.obstacleAvoidance
     session.sim.gimbalMode = settings.gimbalMode
     session.sim.gimbalVertical = settings.gimbalVertical
+    const throttleCurve = activeThrottle(settings)
     session.touch.setLayout(settings.stickLayout)
-    if (!cinematic) session.touch.throttleSpring = settings.touchThrottleSpring
+    if (!cinematic) {
+      session.touch.throttleSpring = settings.touchThrottleSpring
+      const liveHover = hoverThrottleForBattery(profile, session.sim.battery.soc, settings.batterySag)
+      session.touch.centerThrottle = stickForThrottle(liveHover, throttleCurve)
+    } else {
+      session.touch.centerThrottle = 0.5
+    }
     session.sim.invincible = settings.invincible
     session.armMode = settings.armMode
     session.sim.batterySag = settings.batterySag
-    session.sim.throttleCurve = activeThrottle(settings)
+    session.sim.throttleCurve = throttleCurve
 
     if (paused) session.hold()
     else session.frame(delta, world ?? EMPTY_WORLD)

@@ -1,8 +1,15 @@
-export { AIR_DENSITY, dragForce, groundEffectFactor } from './aero'
+export { AIR_DENSITY, dragForce, groundEffectFactor, rotorSpeedForThrust, rotorThrust } from './aero'
 export { Battery, CELL_FULL, cellRestingVoltage } from './battery'
 export * from './math'
 export { buildMixTable, type MixTable, mix } from './mixer'
-export { hoverThrottle, motorThrust, stepMotors } from './motors'
+export {
+  commandForThrustFraction,
+  hoverThrottle,
+  hoverThrottleForBattery,
+  motorThrust,
+  stepMotors,
+  thrustFractionForCommand,
+} from './motors'
 export { autoGains, plantGains } from './pid'
 export {
   ARMATTAN_CHAMELEON_TI_5,
@@ -24,5 +31,5 @@ export {
 export { actualRate, betaflightRate, curveRate, kissRate, MAX_RATE_DEG, RATE_PRESETS, type RatePreset, rateSetpoint } from './rates'
 export { FlightSim, type FlightSimOptions } from './sim'
 export { Telemetry } from './telemetry'
-export { applyThrottleCurve, LINEAR_THROTTLE } from './throttle'
+export { applyThrottleCurve, LINEAR_THROTTLE, stickForThrottle } from './throttle'
 export type * from './types'

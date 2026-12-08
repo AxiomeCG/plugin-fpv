@@ -54,10 +54,18 @@ const CHAMELEON_MOTORS: DroneProfile['motors'] = [
 const TADPOLE_MOTORS = quadX(0.128)
 
 /**
+ * Bench thrust ratings are measured at nominal loaded pack voltage (~3.88 V/cell);
+ * the sim references `maxThrustPerMotor` to an ideal 4.2 V/cell full pack so
+ * voltage sag brings loaded thrust right onto the nominal rating.
+ */
+const NOMINAL_CELL_SCALE = (4.2 / 3.88) ** 2
+
+/**
  * 65 mm, 1S Tiny Whoop class (≈ 26 g with a 300 mAh cell, 31 mm props in
  * ducts). Mass and inertia are scaled from the Crazyflie 2.0 system
  * identification (Förster, ETH 2015: 27 g, Ixx ≈ Iyy ≈ 1.4e-5 kg·m²) to the
- * smaller 65 mm frame; thrust-to-weight ≈ 3 is typical for 0702 motors on 1S.
+ * smaller 65 mm frame; nominal loaded thrust-to-weight ≈ 5.3 is typical for
+ * modern 0702 brushless motors on 1S.
  */
 export const WHOOP_65: DroneProfile = {
   id: 'whoop-65',
@@ -65,22 +73,23 @@ export const WHOOP_65: DroneProfile = {
   mass: 0.026,
   inertia: { x: 1.1e-5, y: 2.0e-5, z: 1.1e-5 },
   motors: WHOOP_MOTORS,
-  maxThrustPerMotor: (0.026 * 9.81 * 3.3) / 4,
+  maxThrustPerMotor: ((0.026 * 9.81 * 5.3) / 4) * NOMINAL_CELL_SCALE,
   torqueToThrust: 0.008,
   propRadius: 0.0155,
-  propPitchSpeed: 24,
-  motorTauUp: 0.018,
-  motorTauDown: 0.03,
+  propPitchSpeed: 18,
+  motorTauUp: 0.012,
+  motorTauDown: 0.020,
   motorIdle: 0.05,
-  rotorDrag: { xz: 1.4, y: 0.4 },
-  dragArea: { x: 0.0022, y: 0.0045, z: 0.0022 },
+  thrustExpo: 0.52,
+  rotorDrag: { xz: 0.60, y: 0.4 },
+  dragArea: { x: 0.0022, y: 0.00711, z: 0.0022 },
   angularDamping: 3e-6,
   // 31 mm props in ducts with ~2.5 mm walls → 18 mm discs, ~90 mm overall.
   colliders: quadColliders(WHOOP_MOTORS, 0.018, { radius: 0.02, lift: 0.005 }),
-  restitution: 0.35,
-  friction: 0.4,
-  crashSpeed: 8,
-  cameraTilt: 15,
+  restitution: 0.28,
+  friction: 0.25,
+  crashSpeed: 10,
+  cameraTilt: 10,
   category: 'fpv',
   fov: 120,
   style: 'ducted',
@@ -94,8 +103,9 @@ export const WHOOP_65: DroneProfile = {
     pitch: { kind: 'betaflight', rcRate: 0.9, superRate: 0.55, expo: 0.25 },
     yaw: { kind: 'betaflight', rcRate: 0.9, superRate: 0.4, expo: 0.2 },
   },
-  angleLimit: 55,
-  angleStrength: 5,
+  defaultThrottle: { mid: 0.26, expo: 0.42, limit: 1 },
+  angleLimit: 40,
+  angleStrength: 8.5,
 }
 
 /**
@@ -110,21 +120,22 @@ export const CINEWHOOP_3: DroneProfile = {
   mass: 0.28,
   inertia: { x: 2.0e-4, y: 3.5e-4, z: 1.8e-4 },
   motors: CINEWHOOP_MOTORS,
-  maxThrustPerMotor: (0.28 * 9.81 * 4.5) / 4,
+  maxThrustPerMotor: ((0.28 * 9.81 * 5.7) / 4) * NOMINAL_CELL_SCALE,
   torqueToThrust: 0.01,
   propRadius: 0.038,
-  propPitchSpeed: 33,
-  motorTauUp: 0.022,
-  motorTauDown: 0.04,
+  propPitchSpeed: 27,
+  motorTauUp: 0.016,
+  motorTauDown: 0.026,
   motorIdle: 0.05,
-  rotorDrag: { xz: 0.9, y: 0.3 },
-  dragArea: { x: 0.006, y: 0.012, z: 0.006 },
+  thrustExpo: 0.52,
+  rotorDrag: { xz: 0.50, y: 0.3 },
+  dragArea: { x: 0.006, y: 0.0156, z: 0.006 },
   angularDamping: 4e-5,
   // 3" props in ~6 mm ducts.
   colliders: quadColliders(CINEWHOOP_MOTORS, 0.045, { radius: 0.045, lift: 0.012 }),
-  restitution: 0.3,
-  friction: 0.45,
-  crashSpeed: 6,
+  restitution: 0.25,
+  friction: 0.28,
+  crashSpeed: 8,
   cameraTilt: 10,
   category: 'fpv',
   fov: 115,
@@ -136,8 +147,9 @@ export const CINEWHOOP_3: DroneProfile = {
     pitch: { kind: 'betaflight', rcRate: 0.8, superRate: 0.5, expo: 0.3 },
     yaw: { kind: 'betaflight', rcRate: 0.7, superRate: 0.4, expo: 0.3 },
   },
-  angleLimit: 40,
-  angleStrength: 4,
+  defaultThrottle: { mid: 0.24, expo: 0.42, limit: 1 },
+  angleLimit: 38,
+  angleStrength: 8,
 }
 
 /**
@@ -151,13 +163,14 @@ export const FREESTYLE_5: DroneProfile = {
   mass: 0.65,
   inertia: { x: 1.2e-3, y: 2.1e-3, z: 1.0e-3 },
   motors: FREESTYLE_MOTORS,
-  maxThrustPerMotor: 14.3,
+  maxThrustPerMotor: 14.3 * NOMINAL_CELL_SCALE,
   torqueToThrust: 0.012,
   propRadius: 0.0635,
   propPitchSpeed: 50,
-  motorTauUp: 0.025,
-  motorTauDown: 0.045,
+  motorTauUp: 0.020,
+  motorTauDown: 0.034,
   motorIdle: 0.045,
+  thrustExpo: 0.58,
   rotorDrag: { xz: 0.32, y: 0.14 },
   dragArea: { x: 0.0085, y: 0.013, z: 0.0052 },
   angularDamping: 1e-4,
@@ -177,8 +190,9 @@ export const FREESTYLE_5: DroneProfile = {
     pitch: { kind: 'betaflight', rcRate: 1, superRate: 0.75, expo: 0.1 },
     yaw: { kind: 'betaflight', rcRate: 1, superRate: 0.65, expo: 0 },
   },
+  defaultThrottle: { mid: 0.17, expo: 0.25, limit: 1 },
   angleLimit: 55,
-  angleStrength: 8,
+  angleStrength: 9,
 }
 
 const miniMotors: DroneProfile['motors'] = [
@@ -189,8 +203,8 @@ const miniMotors: DroneProfile['motors'] = [
 export const MINI_4_PRO: DroneProfile = {
   id: 'mini-4-pro', label: 'DJI Mini 4 Pro', category: 'cinematic', style: 'cinematic', color: '#bfc4c8',
   mass: 0.249, inertia: { x: 4.8e-4, y: 5.8e-4, z: 2.2e-4 }, motors: miniMotors,
-  propRadius: 0.076, maxThrustPerMotor: 0.249 * 9.81 * 2.4 / 4, propPitchSpeed: 28,
-  motorTauUp: 0.032, motorTauDown: 0.055, motorIdle: 0.06, torqueToThrust: 0.011,
+  propRadius: 0.076, maxThrustPerMotor: ((0.249 * 9.81 * 2.4) / 4) * NOMINAL_CELL_SCALE, propPitchSpeed: 28,
+  motorTauUp: 0.032, motorTauDown: 0.055, motorIdle: 0.06, thrustExpo: 0.58, torqueToThrust: 0.011,
   rotorDrag: { xz: 0.25, y: 0.15 }, dragArea: { x: 0.005, y: 0.009, z: 0.0035 }, angularDamping: 5e-5,
   colliders: [
     ...[-0.1105, 0.1105].map(x => ({ x, y: -0.018, z: -0.083, radius: 0.020 })),
@@ -205,12 +219,12 @@ export const MINI_4_PRO: DroneProfile = {
     pitch: { kind: 'actual', centerSensitivity: 80, maxRate: 130, expo: 0.3 },
     yaw: { kind: 'actual', centerSensitivity: 60, maxRate: 130, expo: 0.3 },
   },
-  angleLimit: 35, angleStrength: 5,
+  angleLimit: 35, angleStrength: 7,
   cinematic: {
     modes: {
-      cine: { maxHorizSpeed: 6, maxAscent: 3, maxDescent: 3, maxTiltDeg: 20, maxYawDeg: 45, accelTime: 0.55, brakeDecel: 4.5, stickExpo: 0.45, obstacleBrake: true },
-      normal: { maxHorizSpeed: 12, maxAscent: 5, maxDescent: 5, maxTiltDeg: 25, maxYawDeg: 100, accelTime: 0.30, brakeDecel: 7, stickExpo: 0.25, obstacleBrake: true },
-      sport: { maxHorizSpeed: 16, maxAscent: 5, maxDescent: 5, maxTiltDeg: 35, maxYawDeg: 130, accelTime: 0.18, brakeDecel: 9.5, stickExpo: 0.15, obstacleBrake: false },
+      cine: { maxHorizSpeed: 6, maxAscent: 3, maxDescent: 3, maxTiltDeg: 20, maxYawDeg: 45, accelTime: 0.45, brakeDecel: 4.5, stickExpo: 0.45, obstacleBrake: true },
+      normal: { maxHorizSpeed: 12, maxAscent: 5, maxDescent: 5, maxTiltDeg: 25, maxYawDeg: 100, accelTime: 0.25, brakeDecel: 7, stickExpo: 0.25, obstacleBrake: true },
+      sport: { maxHorizSpeed: 16, maxAscent: 5, maxDescent: 5, maxTiltDeg: 35, maxYawDeg: 130, accelTime: 0.15, brakeDecel: 9.5, stickExpo: 0.15, obstacleBrake: false },
     },
     gimbal: { minPitchDeg: -90, maxPitchDeg: 60, maxSpeedDeg: 100, supportsVertical: true },
     obstacleStopDist: 1.2, obstacleWarnDist: 5,
@@ -230,13 +244,14 @@ export const ARMATTAN_MARMOTTE_5: DroneProfile = {
   mass: 0.67,
   inertia: { x: 1.25e-3, y: 2.25e-3, z: 1.08e-3 },
   motors: MARMOTTE_MOTORS,
-  maxThrustPerMotor: 15.2,
+  maxThrustPerMotor: 15.2 * NOMINAL_CELL_SCALE,
   torqueToThrust: 0.012,
   propRadius: 0.0648,
   propPitchSpeed: 52,
-  motorTauUp: 0.024,
-  motorTauDown: 0.044,
+  motorTauUp: 0.020,
+  motorTauDown: 0.034,
   motorIdle: 0.045,
+  thrustExpo: 0.58,
   rotorDrag: { xz: 0.30, y: 0.14 },
   dragArea: { x: 0.0082, y: 0.0135, z: 0.0054 },
   angularDamping: 1e-4,
@@ -255,8 +270,9 @@ export const ARMATTAN_MARMOTTE_5: DroneProfile = {
     pitch: { kind: 'actual', centerSensitivity: 120, maxRate: 780, expo: 0.25 },
     yaw: { kind: 'actual', centerSensitivity: 100, maxRate: 640, expo: 0.2 },
   },
+  defaultThrottle: { mid: 0.17, expo: 0.25, limit: 1 },
   angleLimit: 55,
-  angleStrength: 8,
+  angleStrength: 9,
 }
 
 /**
@@ -271,13 +287,14 @@ export const ARMATTAN_CHAMELEON_TI_5: DroneProfile = {
   mass: 0.645,
   inertia: { x: 1.12e-3, y: 2.05e-3, z: 0.96e-3 },
   motors: CHAMELEON_MOTORS,
-  maxThrustPerMotor: 14.6,
+  maxThrustPerMotor: 14.6 * NOMINAL_CELL_SCALE,
   torqueToThrust: 0.012,
   propRadius: 0.0635,
   propPitchSpeed: 50,
-  motorTauUp: 0.024,
-  motorTauDown: 0.044,
+  motorTauUp: 0.020,
+  motorTauDown: 0.034,
   motorIdle: 0.045,
+  thrustExpo: 0.58,
   rotorDrag: { xz: 0.31, y: 0.14 },
   dragArea: { x: 0.0080, y: 0.0128, z: 0.0050 },
   angularDamping: 1e-4,
@@ -296,8 +313,9 @@ export const ARMATTAN_CHAMELEON_TI_5: DroneProfile = {
     pitch: { kind: 'actual', centerSensitivity: 110, maxRate: 720, expo: 0.28 },
     yaw: { kind: 'actual', centerSensitivity: 95, maxRate: 600, expo: 0.22 },
   },
+  defaultThrottle: { mid: 0.17, expo: 0.25, limit: 1 },
   angleLimit: 55,
-  angleStrength: 8,
+  angleStrength: 9,
 }
 
 /**
@@ -312,21 +330,22 @@ export const ARMATTAN_TADPOLE_3: DroneProfile = {
   mass: 0.12,
   inertia: { x: 7.5e-5, y: 1.35e-4, z: 7.0e-5 },
   motors: TADPOLE_MOTORS,
-  maxThrustPerMotor: (0.12 * 9.81 * 6.8) / 4,
+  maxThrustPerMotor: ((0.12 * 9.81 * 6.8) / 4) * NOMINAL_CELL_SCALE,
   torqueToThrust: 0.0095,
   propRadius: 0.0381,
   propPitchSpeed: 38,
-  motorTauUp: 0.019,
-  motorTauDown: 0.034,
+  motorTauUp: 0.014,
+  motorTauDown: 0.024,
   motorIdle: 0.05,
-  rotorDrag: { xz: 0.55, y: 0.22 },
+  thrustExpo: 0.52,
+  rotorDrag: { xz: 0.50, y: 0.22 },
   dragArea: { x: 0.0034, y: 0.0062, z: 0.0028 },
   angularDamping: 2e-5,
   colliders: quadColliders(TADPOLE_MOTORS, 0.040, { radius: 0.028, lift: 0.009 }),
-  restitution: 0.3,
-  friction: 0.45,
+  restitution: 0.25,
+  friction: 0.35,
   crashSpeed: 6.5,
-  cameraTilt: 20,
+  cameraTilt: 15,
   category: 'fpv',
   fov: 122,
   style: 'armattan',
@@ -337,8 +356,9 @@ export const ARMATTAN_TADPOLE_3: DroneProfile = {
     pitch: { kind: 'actual', centerSensitivity: 100, maxRate: 640, expo: 0.25 },
     yaw: { kind: 'actual', centerSensitivity: 85, maxRate: 520, expo: 0.2 },
   },
-  angleLimit: 55,
-  angleStrength: 6,
+  defaultThrottle: { mid: 0.20, expo: 0.35, limit: 1 },
+  angleLimit: 48,
+  angleStrength: 8,
 }
 
 export const ARMATTAN_PROFILES = [ARMATTAN_MARMOTTE_5, ARMATTAN_CHAMELEON_TI_5, ARMATTAN_TADPOLE_3]

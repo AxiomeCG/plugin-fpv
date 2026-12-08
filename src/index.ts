@@ -55,6 +55,7 @@ export {
   activeThrottle,
   activeTilt,
   DEFAULT_SETTINGS,
+  defaultThrottle,
   glassBreakSpeed,
   type FpvActions,
   type FpvSettings,

@@ -1,4 +1,4 @@
-import { dragForce, groundEffectFactor } from './aero'
+import { dragForce, groundEffectFactor, rotorSpeedForThrust, rotorThrust } from './aero'
 import { Battery } from './battery'
 import {
   addScaled,
@@ -17,7 +17,7 @@ import {
   vec3,
 } from './math'
 import { buildMixTable, type MixTable, mix } from './mixer'
-import { motorThrust, stepMotors } from './motors'
+import { commandForThrustFraction, motorThrust, stepMotors } from './motors'
 import { autoGains, createPidAxis, type PidAxisState, resetPidAxis, updatePidAxis } from './pid'
 import { boundingRadius } from './profiles'
 import { rateSetpoint } from './rates'
@@ -469,7 +469,7 @@ export class FlightSim {
     }
   }
 
-  private gpsTarget(dt: number, world: FlightWorld): number {
+  private gpsTarget(dt: number, world: FlightWorld, inflow: number): number {
     const p = this.profile
     const spec = p.cinematic!
     const mode = spec.modes[this.cinematicMode]
@@ -580,8 +580,8 @@ export class FlightSim {
     const ay = clamp((vu - v.y) * 4.5, -0.6 * this.gravity, 1.4 * this.gravity)
     if (!this.inContact) this.verticalIntegral = clamp(this.verticalIntegral + (vu - v.y) * dt, -3, 3)
     const vertical = Math.max(1, this.gravity + ay + this.verticalIntegral - drag.y / p.mass)
-    const af = clamp((vf - v.x * fx - v.z * fz) * 2, -mode.brakeDecel, mode.brakeDecel) - (drag.x * fx + drag.z * fz) / p.mass
-    const ar = clamp((vr + v.x * fz - v.z * fx) * 2, -mode.brakeDecel, mode.brakeDecel) - (-drag.x * fz + drag.z * fx) / p.mass
+    const af = clamp((vf - v.x * fx - v.z * fz) * 2.6, -mode.brakeDecel, mode.brakeDecel) - (drag.x * fx + drag.z * fz) / p.mass
+    const ar = clamp((vr + v.x * fz - v.z * fx) * 2.6, -mode.brakeDecel, mode.brakeDecel) - (-drag.x * fz + drag.z * fx) / p.mass
     const pitch = Math.atan2(af, vertical), roll = Math.atan2(ar, vertical)
     const scale = Math.min(1, mode.maxTiltDeg * DEG / Math.max(1e-8, Math.hypot(pitch, roll)))
     const up = rotateInverse(this.upBody, attitude, WORLD_UP)
@@ -589,12 +589,13 @@ export class FlightSim {
     this.target[1] = (pitch * scale - Math.atan2(up.z, up.y)) * p.angleStrength / DEG
     this.target[2] = yaw * mode.maxYawDeg
     const thrust = p.mass * vertical / Math.max(0.5, up.y)
-    // Invert the same pitch-speed inflow model used by the rotor dynamics.
-    const inflow = dot(v, rotate(this.scratch, attitude, WORLD_UP)) / p.propPitchSpeed
-    const staticLoad = thrust / (4 * p.maxThrustPerMotor * this.groundEffect)
-    const rotor = Math.max(Math.sqrt(staticLoad / 1.25), (inflow + Math.sqrt(inflow * inflow + 4 * staticLoad)) / 2)
-    const speed = rotor / (this.batterySag ? this.battery.speedScale : 1)
-    return clamp((speed - p.motorIdle) / (1 - p.motorIdle), 0, 1)
+    // Invert the exact actuator-disk inflow and ESC thrust-curve model used by the rotor dynamics.
+    const S = this.batterySag ? this.battery.speedScale : 1
+    if (!(S > 1e-4)) return 1
+    const rotor = rotorSpeedForThrust(p, thrust, this.groundEffect, inflow)
+    const speed = rotor / S
+    const w = commandForThrustFraction(speed * speed, p.thrustExpo ?? 1)
+    return clamp((w - p.motorIdle) / (1 - p.motorIdle), 0, 1)
   }
 
   private substep(dt: number, world: FlightWorld): void {
@@ -602,9 +603,15 @@ export class FlightSim {
     const s = this.state
     const w = s.angularVelocity
 
+    // Sample ground effect and axial inflow up front so gpsTarget and rotor thrust share them.
+    const up0 = rotate(this.upBody, s.attitude, WORLD_UP)
+    const height = world.groundDistance ? world.groundDistance(s.position) : Infinity
+    this.groundEffect = groundEffectFactor(p.propRadius, height, up0.y)
+    const inflow = dot(s.velocity, up0)
+
     // 1. Setpoint: sticks → rates → first-order RC smoothing.
     let throttle: number
-    if (this.mode === 'gps' && p.cinematic) throttle = this.gpsTarget(dt, world)
+    if (this.mode === 'gps' && p.cinematic) throttle = this.gpsTarget(dt, world, inflow)
     else {
       this.obstacleBraking = false
       this.computeTarget()
@@ -630,11 +637,9 @@ export class FlightSim {
     stepMotors(p, this.commands, this.armed, s.motorSpeed, dt, this.batterySag ? this.battery.speedScale : 1)
     if (this.batterySag) this.battery.step(s.motorSpeed, dt)
 
-    // 4. Thrust, with ground effect and inflow (prop pitch speed) losses.
+    // 4. Thrust, with ground effect and actuator-disk axial inflow losses.
+    // Recompute `up` in case gpsTarget / computeTarget / turtleMix reused `this.upBody`.
     const up = rotate(this.upBody, s.attitude, WORLD_UP)
-    const height = world.groundDistance ? world.groundDistance(s.position) : Infinity
-    this.groundEffect = groundEffectFactor(p.propRadius, height, up.y)
-    const inflow = dot(s.velocity, up)
     let thrust = 0
     let tauX = 0
     let tauY = 0
@@ -642,10 +647,11 @@ export class FlightSim {
     for (let i = 0; i < 4; i++) {
       const m = p.motors[i]!
       const speed = s.motorSpeed[i]!
-      const pitchSpeed = p.propPitchSpeed * Math.max(speed, 0.05)
-      const inflowLoss = clamp(1 - inflow / pitchSpeed, 0, 1.25)
       const sign = this.motorSign[i]!
-      const t = motorThrust(p, speed) * (sign > 0 ? this.groundEffect * inflowLoss : -REVERSE_EFFICIENCY)
+      const t =
+        sign > 0
+          ? rotorThrust(p, speed, this.groundEffect, inflow)
+          : -motorThrust(p, speed) * REVERSE_EFFICIENCY
       thrust += t
       tauX += -m.z * t
       tauY += -m.spin * p.torqueToThrust * t

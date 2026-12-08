@@ -15,4 +15,4 @@ export {
 } from './mapping'
 export { MAX_DEADZONE, STICK_CHANNELS } from './types'
 export type * from './types'
-export { TouchSticks } from './touch'
+export { mapSoftThrottlePickup, TouchSticks } from './touch'

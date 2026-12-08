@@ -163,6 +163,11 @@ export type DroneProfile = {
   /** Minimum motor command while armed (Betaflight "motor idle"), 0 … 1. */
   motorIdle: number
   /**
+   * ESC command-to-thrust curve coefficient e ∈ [0, 1]:
+   * Q_e(w) = (1 − e)·w + e·w², default 1 (pure quadratic).
+   */
+  thrustExpo?: number
+  /**
    * Rotor drag (blade flapping + induced drag), linear in velocity and
    * proportional to rotor speed — Faessler et al. 2018. Mass-normalised, 1/s,
    * at full rotor speed. `xz` acts in the rotor plane, `y` along the thrust axis.
@@ -188,6 +193,8 @@ export type DroneProfile = {
   cameraTilt: number
   /** Default rate profile shipped with the frame. */
   rates: RateProfile
+  /** Default throttle shaping shipped with the frame (omitted = linear). */
+  defaultThrottle?: ThrottleCurve
   battery: BatterySpec
   /** Look of the third-person model: props in ducts, open X, Armattan Ti cage, or cinematic. */
   category: DroneCategory

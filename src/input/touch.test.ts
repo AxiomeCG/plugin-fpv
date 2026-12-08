@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { TouchSticks } from './touch'
+import { mapSoftThrottlePickup, TouchSticks } from './touch'
 
 for (const layout of ['mode1', 'mode2'] as const) {
   test(layout + ' maps both pads and retains released throttle', () => {
@@ -34,4 +34,38 @@ test('switching layout cancels active gestures against previous mapping', () => 
   t.setRight(0, 0, false)
   expect(t.active).toBe(false)
   expect(t.sticks.pitch).toBe(0)
+})
+
+test('center-spring throttle respects custom centerThrottle while defaulting to 0.5', () => {
+  const t = new TouchSticks()
+  expect(t.centerThrottle).toBe(0.5)
+  t.throttleSpring = 'center'
+  t.centerThrottle = 0.28
+  t.setLeft(0, 0.8, true)
+  expect(t.sticks.throttle).toBeCloseTo(0.9, 6)
+  t.setLeft(0, 0, false)
+  expect(t.sticks.throttle).toBeCloseTo(0.28, 6)
+  t.setLeft(0, 0.4, true)
+  t.releaseAll()
+  expect(t.sticks.throttle).toBeCloseTo(0.28, 6)
+  t.reset(false)
+  expect(t.sticks.throttle).toBeCloseTo(0.28, 6)
+  t.reset(true)
+  expect(t.sticks.throttle).toBe(0.5)
+})
+
+test('mapSoftThrottlePickup prevents endpoint snaps on pointerdown and reaches rails smoothly', () => {
+  const cy = 200
+  const maxR = 40
+  const topY = cy - maxR
+  const bottomY = cy + maxR
+  // Partial throttle held near +40% (v0 = -0.2); grabbing inside, at, or beyond rails preserves v0.
+  expect(mapSoftThrottlePickup(topY, topY, -0.2, cy, maxR)).toBe(-0.2)
+  expect(mapSoftThrottlePickup(topY - 6, topY - 6, -0.2, cy, maxR)).toBe(-0.2)
+  expect(mapSoftThrottlePickup(bottomY + 6, bottomY + 6, 0.3, cy, maxR)).toBe(0.3)
+
+  // Normal inside grab at startY = 180 moves smoothly from v0 = -0.2 to +1 at top rail and -1 at bottom rail.
+  expect(mapSoftThrottlePickup(180, 180, -0.2, cy, maxR)).toBe(-0.2)
+  expect(mapSoftThrottlePickup(topY, 180, -0.2, cy, maxR)).toBeCloseTo(1, 6)
+  expect(mapSoftThrottlePickup(bottomY, 180, -0.2, cy, maxR)).toBeCloseTo(-1, 6)
 })

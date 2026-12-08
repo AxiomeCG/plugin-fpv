@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import { boxRoomWorld, EMPTY_WORLD, floorWorld } from '../collision/simple-worlds'
-import { groundEffectFactor } from './aero'
+import { groundEffectFactor, rotorSpeedForThrust, rotorThrust } from './aero'
 import { DEG, quatFromAxisAngle, rotate, vec3 } from './math'
-import { hoverThrottle } from './motors'
+import { commandForThrustFraction, hoverThrottle, thrustFractionForCommand } from './motors'
 import {
   ARMATTAN_CHAMELEON_TI_5,
   ARMATTAN_MARMOTTE_5,
@@ -14,6 +14,7 @@ import {
 } from './profiles'
 import { curveRate } from './rates'
 import { FlightSim } from './sim'
+import { LINEAR_THROTTLE, stickForThrottle } from './throttle'
 import type { DroneProfile, FlightWorld, Sticks } from './types'
 
 const FRAME = 1 / 120
@@ -54,10 +55,33 @@ describe('hover', () => {
     })
   }
 
-  test('whoop hovers a little above half throttle, like the real thing', () => {
+  test('whoop hovers in the modern 1S brushless band, higher than a 5", and aligned with defaultThrottle', () => {
     const t = hoverThrottle(WHOOP_65)
-    expect(t).toBeGreaterThan(0.45)
-    expect(t).toBeLessThan(0.65)
+    expect(t).toBeGreaterThan(0.18)
+    expect(t).toBeLessThan(0.35)
+    expect(t).toBeGreaterThan(hoverThrottle(FREESTYLE_5))
+    const curve = WHOOP_65.defaultThrottle!
+    const stick = stickForThrottle(t, curve)
+    expect(stick).toBeGreaterThan(0.18)
+    expect(stick).toBeLessThan(0.35)
+    expect(Math.abs(stick - curve.mid)).toBeLessThan(0.08)
+  })
+
+  test('motor thrust curve and actuator-disk inflow inverses round-trip accurately', () => {
+    for (const e of [0, 0.25, 0.52, 0.58, 1]) {
+      for (const w of [0, 0.1, 0.35, 0.7, 1]) {
+        const y = thrustFractionForCommand(w, e)
+        expect(commandForThrustFraction(y, e)).toBeCloseTo(w, 10)
+      }
+    }
+    for (const profile of [WHOOP_65, CINEWHOOP_3, FREESTYLE_5]) {
+      for (const inflow of [-4, 0, 5]) {
+        const desired = profile.mass * 9.81 * 1.4
+        const speed = rotorSpeedForThrust(profile, desired, 1.08, inflow)
+        const actual = 4 * rotorThrust(profile, speed, 1.08, inflow)
+        expect(actual).toBeCloseTo(desired, 5)
+      }
+    }
   })
 })
 
@@ -161,7 +185,7 @@ describe('aerodynamics', () => {
     expect(v).toBeLessThan(15)
   })
 
-  test('forward speed at full throttle and 55° is in the whoop range (5–25 m/s)', () => {
+  test('forward speed at full throttle at angleLimit is in the whoop range (5–25 m/s)', () => {
     const sim = airborne()
     sim.mode = 'angle'
     fly(sim, EMPTY_WORLD, 6, { throttle: 1, pitch: 1 })
@@ -292,9 +316,11 @@ describe('arming and collisions', () => {
 })
 
 test('full-throttle level-flight envelope and freestyle nose-down free fall', () => {
-  for (const [profile, min, max] of [[WHOOP_65, 38, 45], [CINEWHOOP_3, 72, 82], [FREESTYLE_5, 132, 155]] as const) {
+  const topSpeed = (profile: DroneProfile) => {
     // Bisect pitch until the equilibrium vertical speed is zero.
-    let low = 0, high = 90, kmh = 0
+    let low = 0
+    let high = 90
+    let kmh = 0
     for (let i = 0; i < 10; i++) {
       const sim = airborne(profile)
       const angle = (low + high) / 2
@@ -304,9 +330,24 @@ test('full-throttle level-flight envelope and freestyle nose-down free fall', ()
       else high = angle
       kmh = -sim.state.velocity.z * 3.6
     }
+    return kmh
+  }
+  const speeds = new Map<DroneProfile, number>()
+  for (const [profile, min, max] of [
+    [WHOOP_65, 38, 45],
+    [CINEWHOOP_3, 72, 82],
+    [ARMATTAN_TADPOLE_3, 82, 115],
+    [FREESTYLE_5, 132, 155],
+  ] as const) {
+    const kmh = topSpeed(profile)
+    speeds.set(profile, kmh)
     expect(kmh).toBeGreaterThan(min)
     expect(kmh).toBeLessThan(max)
   }
+  expect(speeds.get(WHOOP_65)!).toBeLessThan(speeds.get(CINEWHOOP_3)!)
+  expect(speeds.get(CINEWHOOP_3)!).toBeLessThan(speeds.get(ARMATTAN_TADPOLE_3)!)
+  expect(speeds.get(ARMATTAN_TADPOLE_3)!).toBeLessThan(speeds.get(FREESTYLE_5)!)
+
   const sim = new FlightSim(FREESTYLE_5)
   Object.assign(sim.state.attitude, quatFromAxisAngle(vec3(1, 0, 0), -Math.PI / 2))
   fly(sim, EMPTY_WORLD, 30, {})
@@ -351,4 +392,116 @@ test('Armattan Liftoff profiles stay CG-balanced, responsive, and within freesty
     expect(kmh).toBeGreaterThan(minKmh)
     expect(kmh).toBeLessThan(maxKmh)
   }
+})
+
+describe('indoor flyability', () => {
+  const INDOOR_PROFILES = [WHOOP_65, CINEWHOOP_3, ARMATTAN_TADPOLE_3] as const
+
+  for (const profile of INDOOR_PROFILES) {
+    test(`${profile.label}: hover stability & gentle ±3% stick perturbation calmer than linear`, () => {
+      const curve = profile.defaultThrottle ?? LINEAR_THROTTLE
+      const hoverOut = hoverThrottle(profile)
+      const hoverStick = stickForThrottle(hoverOut, curve)
+
+      const runPerturb = (useCurve: typeof curve, deltaStick: number) => {
+        const sim = airborne(profile)
+        sim.mode = 'angle'
+        sim.throttleCurve = useCurve
+        const baseStick = stickForThrottle(hoverOut, useCurve)
+        fly(sim, EMPTY_WORLD, 3, { throttle: baseStick })
+        expect(Math.abs(sim.state.velocity.y)).toBeLessThan(0.05)
+        const y0 = sim.state.position.y
+        fly(sim, EMPTY_WORLD, 0.5, { throttle: baseStick + deltaStick })
+        return { dy: sim.state.position.y - y0, vy: sim.state.velocity.y }
+      }
+
+      const up = runPerturb(curve, 0.03)
+      const down = runPerturb(curve, -0.03)
+      const upLinear = runPerturb(LINEAR_THROTTLE, 0.03)
+
+      expect(hoverStick).toBeGreaterThan(0.1)
+      expect(hoverStick).toBeLessThan(0.5)
+      // Gentle, controllable climb & descent indoors without pogo-sticking.
+      expect(up.vy).toBeGreaterThan(0.1)
+      expect(up.vy).toBeLessThan(0.95)
+      expect(up.dy).toBeGreaterThan(0.02)
+      expect(up.dy).toBeLessThan(0.32)
+      expect(down.vy).toBeLessThan(-0.1)
+      expect(down.vy).toBeGreaterThan(-0.95)
+      expect(-down.dy).toBeLessThan(0.32)
+      // Default throttle expo measurably calms hover perturbations vs linear.
+      expect(up.dy).toBeLessThan(upLinear.dy * 0.8)
+    })
+
+    test(`${profile.label}: forward indoor cruise in angle mode & crisp self-level braking`, () => {
+      const curve = profile.defaultThrottle ?? LINEAR_THROTTLE
+      const hoverOut = hoverThrottle(profile)
+      const hoverStick = stickForThrottle(hoverOut, curve)
+      const sim = airborne(profile)
+      sim.mode = 'angle'
+      sim.throttleCurve = curve
+      fly(sim, EMPTY_WORLD, 2, { throttle: hoverStick })
+
+      const cruiseThrottle = stickForThrottle(hoverOut * 1.05, curve)
+      fly(sim, EMPTY_WORLD, 2, { throttle: cruiseThrottle, pitch: 0.5 })
+      const cruiseSpeed = -sim.state.velocity.z
+      const tilt = Math.acos(Math.min(1, bodyAxis(sim, 0, 1, 0).y)) / DEG
+      expect(cruiseSpeed).toBeGreaterThan(1.5)
+      expect(cruiseSpeed).toBeLessThan(profile === ARMATTAN_TADPOLE_3 ? 9.5 : 7.5)
+      expect(Math.abs(sim.state.velocity.y)).toBeLessThan(1.5)
+      expect(Math.abs(tilt - 0.5 * profile.angleLimit)).toBeLessThan(4)
+
+      fly(sim, EMPTY_WORLD, 0.5, { throttle: hoverStick, pitch: 0 })
+      const levelTilt = Math.acos(Math.min(1, bodyAxis(sim, 0, 1, 0).y)) / DEG
+      expect(levelTilt).toBeLessThan(2)
+      fly(sim, EMPTY_WORLD, 0.5, { throttle: hoverStick, pitch: 0 })
+      // Passive drag measurably slows a level coast without feeling like syrup.
+      expect(-sim.state.velocity.z).toBeLessThan(cruiseSpeed * 0.9)
+      expect(-sim.state.velocity.z).toBeGreaterThan(cruiseSpeed * 0.4)
+    })
+
+    test(`${profile.label}: arrests a -4 m/s sink cleanly under battery sag`, () => {
+      const curve = profile.defaultThrottle ?? LINEAR_THROTTLE
+      const hoverStick = stickForThrottle(hoverThrottle(profile), curve)
+      const sim = airborne(profile)
+      sim.mode = 'angle'
+      sim.batterySag = true
+      sim.throttleCurve = curve
+      fly(sim, EMPTY_WORLD, 1, { throttle: hoverStick })
+
+      sim.state.velocity.y = -4
+      const y0 = sim.state.position.y
+      let minY = y0
+      let tCatch = Infinity
+      fly(sim, EMPTY_WORLD, 1.5, { throttle: 0.95 }, (t) => {
+        if (sim.state.position.y < minY) minY = sim.state.position.y
+        if (sim.state.velocity.y >= 0 && t < tCatch) tCatch = t
+      })
+      const drop = y0 - minY
+      expect(tCatch).toBeLessThan(profile === WHOOP_65 ? 0.7 : 0.55)
+      expect(drop).toBeLessThan(profile === WHOOP_65 ? 1.15 : 0.9)
+    })
+  }
+
+  test('Tiny Whoop 65 mm still arrests a -4 m/s sink at mid-pack 1S SoC (50%)', () => {
+    const curve = WHOOP_65.defaultThrottle ?? LINEAR_THROTTLE
+    const hoverStick = stickForThrottle(hoverThrottle(WHOOP_65), curve)
+    const sim = airborne(WHOOP_65)
+    sim.mode = 'angle'
+    sim.batterySag = true
+    sim.throttleCurve = curve
+    fly(sim, EMPTY_WORLD, 1, { throttle: hoverStick })
+
+    sim.battery.soc = 0.5
+    sim.state.velocity.y = -4
+    const y0 = sim.state.position.y
+    let minY = y0
+    let tCatch = Infinity
+    fly(sim, EMPTY_WORLD, 1.5, { throttle: 1 }, (t) => {
+      if (sim.state.position.y < minY) minY = sim.state.position.y
+      if (sim.state.velocity.y >= 0 && t < tCatch) tCatch = t
+    })
+    expect(tCatch).toBeLessThan(0.95)
+    expect(y0 - minY).toBeLessThan(1.55)
+  })
 })

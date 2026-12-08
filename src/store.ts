@@ -53,7 +53,7 @@ export type FpvSettings = {
   armMode: ArmMode
   /** Battery voltage sags under load and over the pack. */
   batterySag: boolean
-  /** Per-profile throttle shaping; missing = linear. */
+  /** Per-profile throttle shaping; missing = the profile's defaultThrottle (or linear). */
   throttle: Record<string, ThrottleCurve>
   /** `navigator.getGamepads()` index in use; null = keyboard. */
   padIndex: number | null
@@ -239,8 +239,13 @@ export function activeRates(s: FpvSettings): RateProfile {
   return s.rates[profile.id] ?? profile.rates
 }
 
+export function defaultThrottle(profile: DroneProfile): ThrottleCurve {
+  return profile.defaultThrottle ?? LINEAR_THROTTLE
+}
+
 export function activeThrottle(s: FpvSettings): ThrottleCurve {
-  return s.throttle[activeProfile(s).id] ?? LINEAR_THROTTLE
+  const profile = activeProfile(s)
+  return s.throttle[profile.id] ?? defaultThrottle(profile)
 }
 
 /** Impact speed that breaks glass, m/s, from the settings (Infinity when glass is unbreakable). */

@@ -23,6 +23,54 @@ export function groundEffectFactor(propRadius: number, height: number, alignment
   return 1 + (full - 1) * alignment
 }
 
+/** Actuator-disk inflow parameters derived from rotor disc area and pitch speed. */
+function inflowParams(profile: DroneProfile): { B: number; k: number } {
+  const area = Math.PI * profile.propRadius * profile.propRadius
+  const B = Math.sqrt(profile.maxThrustPerMotor / (2 * AIR_DENSITY * area))
+  const P = Math.max(profile.propPitchSpeed, B + 1)
+  return { B, k: B / (P - B) }
+}
+
+/**
+ * Forward positive-spin rotor thrust with actuator-disk axial inflow and
+ * ground effect, N. Reduces identically to `groundEffect * maxThrust * speed²`
+ * at zero axial inflow (`inflow = 0`).
+ */
+export function rotorThrust(
+  profile: DroneProfile,
+  speed: number,
+  groundEffect: number,
+  inflow: number,
+): number {
+  if (speed <= 0) return 0
+  const { B, k } = inflowParams(profile)
+  const b = B * speed
+  const diff = inflow - k * b
+  const disc = Math.sqrt(diff * diff + 4 * (1 + k) * b * b)
+  const D = 0.5 * (diff + disc)
+  const lift = Math.max(0, Math.min(1.25, 1 + k - (k * D) / b))
+  return groundEffect * profile.maxThrustPerMotor * speed * speed * lift
+}
+
+/**
+ * Exact inverse of `4 * rotorThrust(...)`: normalised per-rotor speed needed
+ * to produce `totalThrustDesired` N at the given `groundEffect` and `inflow`.
+ */
+export function rotorSpeedForThrust(
+  profile: DroneProfile,
+  totalThrustDesired: number,
+  groundEffect: number,
+  inflow: number,
+): number {
+  const q = totalThrustDesired / (4 * Math.max(1e-6, groundEffect) * profile.maxThrustPerMotor)
+  if (!(q > 0)) return 0
+  const { B, k } = inflowParams(profile)
+  const Dq = 0.5 * (inflow + Math.sqrt(inflow * inflow + 4 * B * B * q))
+  const h = (k * Dq) / B
+  const sQuad = (h + Math.sqrt(h * h + 4 * (1 + k) * q)) / (2 * (1 + k))
+  return Math.max(Math.sqrt(q / 1.25), sQuad)
+}
+
 const vBody: Vec3 = { x: 0, y: 0, z: 0 }
 const fBody: Vec3 = { x: 0, y: 0, z: 0 }
 

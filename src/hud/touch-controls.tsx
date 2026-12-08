@@ -1,7 +1,8 @@
 import { type CSSProperties, type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from 'react'
-import { type CinematicMode, clamp, hoverThrottle, rotate, vec3 } from '../flight'
+import { type CinematicMode, clamp, hoverThrottleForBattery, rotate, stickForThrottle, vec3 } from '../flight'
+import { mapSoftThrottlePickup } from '../input'
 import type { FlightSession } from '../runtime/session'
-import { activeProfile, type TouchGrip, useFpv } from '../store'
+import { activeProfile, activeThrottle, type TouchGrip, useFpv } from '../store'
 import { useCinematicRecording } from './cinematic-hud'
 import { useFullscreen } from './fullscreen'
 import { useAnimationFrame } from './use-animation-frame'
@@ -162,6 +163,12 @@ type StickProps = {
 const RADIAL_ANGLES_45 = [0, 45, 90, 135, 180, 225, 270, 315] as const
 const PINCH_ANGLES = [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330] as const
 
+function applyAxisDeadzone(v: number, dz: number): number {
+  const a = Math.abs(v)
+  if (a <= dz) return 0
+  return (Math.sign(v) * (a - dz)) / (1 - dz)
+}
+
 function VirtualStick({
   side,
   size,
@@ -179,18 +186,22 @@ function VirtualStick({
 }: StickProps) {
   const isFpv = visualStyle === 'fpv'
   const isPinch = grip === 'pinch'
+  const isThrottlePad = (side === 'left' && stickLayout === 'mode2') || (side === 'right' && stickLayout === 'mode1')
   const knobSize = Math.round(size * (isPinch ? 0.26 : 0.38))
   const haloSize = Math.round(size * 0.54)
   const maxR = Math.max(20, (size - knobSize) / 2 - (isFpv ? 10 : 6))
 
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map())
   const pinchBiasRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 })
+  const throttlePickupRef = useRef<{ startY: number; v0: number } | null>(null)
   const lastRawRef = useRef<{ x: number; y: number } | null>(null)
   const rectRef = useRef<DOMRect | null>(null)
 
   const padRef = useRef<HTMLDivElement>(null)
   const knobRef = useRef<HTMLDivElement>(null)
   const haloRef = useRef<HTMLDivElement>(null)
+  const hoverLineRef = useRef<HTMLDivElement>(null)
+  const detentRef = useRef<HTMLDivElement>(null)
   const vectorLineRef = useRef<SVGLineElement>(null)
   const pinchBadgeRef = useRef<HTMLSpanElement>(null)
 
@@ -199,6 +210,7 @@ function VirtualStick({
     return () => {
       pointersRef.current.clear()
       pinchBiasRef.current = { x: 0, y: 0 }
+      throttlePickupRef.current = null
       lastRawRef.current = null
       rectRef.current = null
       if (side === 'left') session.touch.setLeft(0, 0, false)
@@ -212,12 +224,26 @@ function VirtualStick({
     const cx = rect.left + rect.width / 2
     const cy = rect.top + rect.height / 2
     let nx = (effX - cx) / maxR
-    let ny = (cy - effY) / maxR
-    const mag = Math.hypot(nx, ny)
-    if (mag > 1) {
-      nx /= mag
-      ny /= mag
+    let ny: number
+    const pickup = throttlePickupRef.current
+    if (pickup) {
+      ny = mapSoftThrottlePickup(effY, pickup.startY, pickup.v0, cy, maxR)
+    } else {
+      ny = (cy - effY) / maxR
     }
+    if (isFpv) {
+      // FPV CNC gimbal wells are square-gated so yaw never couples into throttle.
+      nx = clamp(nx, -1, 1)
+      ny = clamp(ny, -1, 1)
+    } else {
+      const mag = Math.hypot(nx, ny)
+      if (mag > 1) {
+        nx /= mag
+        ny /= mag
+      }
+    }
+    nx = applyAxisDeadzone(nx, isThrottlePad ? 0.08 : 0.04)
+    if (!isThrottlePad) ny = applyAxisDeadzone(ny, 0.04)
     if (side === 'left') session.touch.setLeft(nx, ny, true)
     else session.touch.setRight(nx, ny, true)
   }
@@ -227,7 +253,8 @@ function VirtualStick({
     e.stopPropagation()
     const pointers = pointersRef.current
     const prevCount = pointers.size
-    rectRef.current = e.currentTarget.getBoundingClientRect()
+    const rect = e.currentTarget.getBoundingClientRect()
+    rectRef.current = rect
     try {
       e.currentTarget.setPointerCapture(e.pointerId)
     } catch {
@@ -237,6 +264,17 @@ function VirtualStick({
     if (prevCount === 0) {
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
       pinchBiasRef.current = { x: 0, y: 0 }
+      if (isFpv && isThrottlePad && !centerDetent) {
+        const cy = rect.top + rect.height / 2
+        const v0 = clamp(session.touch.sticks.throttle * 2 - 1, -1, 1)
+        const knobY = cy - v0 * maxR
+        throttlePickupRef.current =
+          Math.abs(e.clientY - knobY) <= knobSize * 0.9
+            ? { startY: e.clientY, v0 }
+            : null
+      } else {
+        throttlePickupRef.current = null
+      }
       const eff = { x: e.clientX, y: e.clientY }
       lastRawRef.current = eff
       applyEffective(eff.x, eff.y)
@@ -272,6 +310,7 @@ function VirtualStick({
 
     if (pointers.size === 0) {
       pinchBiasRef.current = { x: 0, y: 0 }
+      throttlePickupRef.current = null
       lastRawRef.current = null
       rectRef.current = null
       if (side === 'left') session.touch.setLeft(0, 0, false)
@@ -295,9 +334,16 @@ function VirtualStick({
     const isThrottle = (isLeft && touch.layout === 'mode2') || (!isLeft && touch.layout === 'mode1')
     const y = isThrottle ? st.throttle * 2 - 1 : st.pitch
     const mag = Math.hypot(x, y)
-    const scale = mag > 1 ? 1 / mag : 1
-    const tx = x * scale * maxR
-    const ty = -y * scale * maxR
+    let tx: number
+    let ty: number
+    if (isFpv) {
+      tx = clamp(x, -1, 1) * maxR
+      ty = -clamp(y, -1, 1) * maxR
+    } else {
+      const scale = mag > 1 ? 1 / mag : 1
+      tx = x * scale * maxR
+      ty = -y * scale * maxR
+    }
     const transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0)`
 
     if (knobRef.current) {
@@ -339,6 +385,26 @@ function VirtualStick({
 
     if (pinchBadgeRef.current) {
       pinchBadgeRef.current.style.opacity = fingerCount >= 2 ? '1' : '0'
+    }
+
+    if (isFpv && isThrottle) {
+      const settings = useFpv.getState()
+      const curve = activeThrottle(settings)
+      const hoverOut = hoverThrottleForBattery(session.sim.profile, session.sim.battery.soc, settings.batterySag)
+      if (hoverOut <= curve.limit) {
+        const stick = stickForThrottle(hoverOut, curve)
+        const topPx = size / 2 - (stick * 2 - 1) * maxR
+        if (hoverLineRef.current) {
+          hoverLineRef.current.style.top = `${(topPx - 1).toFixed(1)}px`
+          hoverLineRef.current.style.display = ''
+        }
+        if (detentRef.current && centerDetent) {
+          detentRef.current.style.top = `${topPx.toFixed(1)}px`
+        }
+      } else {
+        if (hoverLineRef.current) hoverLineRef.current.style.display = 'none'
+        if (detentRef.current && centerDetent) detentRef.current.style.top = '50%'
+      }
     }
   })
 
@@ -589,10 +655,11 @@ function VirtualStick({
         {/* Glowing center detent ring when releasing = hover / center */}
         {centerDetent && (
           <div
+            ref={detentRef}
             style={{
               position: 'absolute',
               left: '50%',
-              top: '50%',
+              top: isFpv && hoverTop !== null ? hoverTop : '50%',
               width: isFpv ? 16 : 22,
               height: isFpv ? 16 : 22,
               marginLeft: isFpv ? -8 : -11,
@@ -625,13 +692,15 @@ function VirtualStick({
         )}
 
         {/* Hover throttle reference tick for FPV */}
-        {hoverTop !== null && (
+        {isFpv && isThrottlePad && (
           <div
+            ref={hoverLineRef}
             style={{
               position: 'absolute',
               left: '22%',
               right: '22%',
-              top: hoverTop,
+              top: hoverTop !== null ? hoverTop - 1 : half - 1,
+              display: hoverTop !== null ? undefined : 'none',
               height: 2,
               borderRadius: 2,
               background: 'rgba(139,92,246,0.72)',
@@ -824,6 +893,8 @@ export function ControllerDeck({
   const gimbalPointerRef = useRef<number | null>(null)
 
   const profile = useFpv((s) => activeProfile(s))
+  const throttleCurve = useFpv((s) => activeThrottle(s))
+  const batterySag = useFpv((s) => s.batterySag)
   const stickLayout = useFpv((s) => s.stickLayout)
   const throttleSpring = useFpv((s) => s.touchThrottleSpring)
   const touchGrip = useFpv((s) => s.touchGrip)
@@ -894,7 +965,9 @@ export function ControllerDeck({
 
   const cinematic = profile.category === 'cinematic'
   const isMode2 = stickLayout === 'mode2'
-  const hover = cinematic ? null : hoverThrottle(profile)
+  const hoverOutput = hoverThrottleForBattery(profile, session.sim.battery.soc, batterySag)
+  const hover =
+    cinematic || hoverOutput > throttleCurve.limit ? null : stickForThrottle(hoverOutput, throttleCurve)
 
   const leftVert = cinematic ? (isMode2 ? 'ALT' : 'FWD') : isMode2 ? 'THR' : 'PITCH'
   const rightVert = cinematic ? (isMode2 ? 'FWD' : 'ALT') : isMode2 ? 'PITCH' : 'THR'
@@ -1431,6 +1504,8 @@ export function TouchControls({ session, enabled }: { session: FlightSession; en
   const armBtnRef = useRef<HTMLButtonElement>(null)
 
   const profile = useFpv((s) => activeProfile(s))
+  const throttleCurve = useFpv((s) => activeThrottle(s))
+  const batterySag = useFpv((s) => s.batterySag)
   const stickLayout = useFpv((s) => s.stickLayout)
   const throttleSpring = useFpv((s) => s.touchThrottleSpring)
   const touchGrip = useFpv((s) => s.touchGrip)
@@ -1472,7 +1547,9 @@ export function TouchControls({ session, enabled }: { session: FlightSession; en
 
   const cinematic = profile.category === 'cinematic'
   const padSize = Math.round(clamp(Math.min(size.w, size.h) * 0.3, 114, 156))
-  const hover = cinematic ? null : hoverThrottle(profile)
+  const hoverOutput = hoverThrottleForBattery(profile, session.sim.battery.soc, batterySag)
+  const hover =
+    cinematic || hoverOutput > throttleCurve.limit ? null : stickForThrottle(hoverOutput, throttleCurve)
   const isMode2 = stickLayout === 'mode2'
 
   const leftVert = cinematic ? (isMode2 ? 'ALT' : 'FWD') : isMode2 ? 'THR' : 'PITCH'

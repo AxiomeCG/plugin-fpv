@@ -11,9 +11,10 @@ import type { DroneProfile, PidAxisGains, PidGains } from './types'
 export function plantGains(profile: DroneProfile, gravity = 9.81): { x: number; y: number; z: number } {
   const table = buildMixTable(profile)
   const hover = hoverThrottle(profile, gravity)
-  const speed = profile.motorIdle + (1 - profile.motorIdle) * hover
-  // dT/dcommand = dT/dw · dw/dcommand = 2·Tmax·w · (1 − idle)
-  const g = 2 * profile.maxThrustPerMotor * speed * (1 - profile.motorIdle)
+  const w = profile.motorIdle + (1 - profile.motorIdle) * hover
+  const e = clamp(profile.thrustExpo ?? 1, 0, 1)
+  // dT/dcommand = dT/dw · dw/dcommand = Tmax · (1 − e + 2·e·w) · (1 − idle)
+  const g = profile.maxThrustPerMotor * (1 - e + 2 * e * w) * (1 - profile.motorIdle)
   let x = 0
   let y = 0
   let z = 0

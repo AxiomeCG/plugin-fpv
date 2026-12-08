@@ -7,14 +7,16 @@ import {
   activeTilt,
   applyThrottleCurve,
   CINEMATIC_PROFILES,
+  clamp,
   curveRate,
   FPV_PROFILES,
-  hoverThrottle,
+  hoverThrottleForBattery,
   listGamepads,
   type PadInfo,
   RATE_PRESETS,
   type RateCurve,
   type RateProfile,
+  stickForThrottle,
   type ThrottleCurve,
   useFpv,
 } from '@pascal-app/plugin-fpv'
@@ -130,11 +132,18 @@ function ThrottlePreview({ curve, hover }: { curve: ThrottleCurve; hover: number
     const s = i / 40
     return `${(s * 100).toFixed(1)},${(100 - applyThrottleCurve(s, curve) * 100).toFixed(1)}`
   }).join(' ')
+  const hoverY = 100 - hover * 100
+  const reachable = hover <= curve.limit + 1e-6
+  const hoverX = reachable ? stickForThrottle(hover, curve) * 100 : null
   return (
     <svg className="curve-preview" viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Throttle curve">
       <line x1="0" y1="100" x2="100" y2="0" className="diag" />
-      <line x1="0" y1={100 - hover * 100} x2="100" y2={100 - hover * 100} className="hover" />
+      <line x1="0" y1={hoverY} x2="100" y2={hoverY} className="hover" />
+      {hoverX !== null && (
+        <line x1={hoverX} y1="0" x2={hoverX} y2="100" className="hover" strokeDasharray="3 3" />
+      )}
       <polyline points={points} className="trace" />
+      {hoverX !== null && <circle cx={hoverX} cy={hoverY} r="2.6" fill="#10b981" stroke="#8b5cf6" strokeWidth="1" />}
     </svg>
   )
 }
@@ -182,7 +191,8 @@ export function SettingsPanel({ onCalibrate }: { onCalibrate: (view: Calibration
   }
   const setAxis = (axis: Axis, curve: RateCurve) => settings.setRates(profile.id, { ...rates, [axis]: curve })
   const throttle = activeThrottle(settings)
-  const hover = hoverThrottle(profile)
+  const hover = hoverThrottleForBattery(profile, 0.65, settings.batterySag)
+  const matchedMid = clamp(Math.round((hover / Math.max(0.01, throttle.limit)) * 100) / 100, 0.1, 0.8)
   const setThrottle = (patch: Partial<ThrottleCurve>) => settings.setThrottle(profile.id, { ...throttle, ...patch })
 
   const activePresetId =
@@ -359,18 +369,26 @@ export function SettingsPanel({ onCalibrate }: { onCalibrate: (view: Calibration
               </button>
             </header>
             <ThrottlePreview curve={throttle} hover={hover} />
+            <small className="hint">
+              {hover <= throttle.limit + 1e-6
+                ? `Hover at ${Math.round(stickForThrottle(hover, throttle) * 100)} % stick (${Math.round(hover * 100)} % thr)`
+                : `Limit below hover (${Math.round(hover * 100)} % thr needed)`}
+            </small>
             <Slider
               label="Mid"
               hint="Stick point the expo centres on. Put it at your hover."
               value={throttle.mid}
-              min={0.2}
+              min={0.1}
               max={0.8}
               step={0.01}
               format={(v) => `${Math.round(v * 100)} %`}
               onChange={(mid) => setThrottle({ mid })}
             />
-            <button type="button" onClick={() => setThrottle({ mid: Math.round(hover * 100) / 100 })}>
-              Match hover ({Math.round(hover * 100)} %)
+            <button
+              type="button"
+              onClick={() => setThrottle({ mid: matchedMid })}
+            >
+              Match hover ({Math.round(matchedMid * 100)} % stick)
             </button>
             <Slider
               label="Expo"

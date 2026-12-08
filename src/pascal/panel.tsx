@@ -7,9 +7,11 @@ import {
   ARMATTAN_PROFILES,
   CINEMATIC_PROFILES,
   type CinematicMode,
+  clamp,
   type DroneProfile,
   FPV_PROFILES,
-  hoverThrottle,
+  hoverThrottleForBattery,
+  stickForThrottle,
   type ThrottleCurve,
 } from '../flight'
 import { listGamepads, type PadInfo, standardGamepadCalibration } from '../input'
@@ -251,12 +253,18 @@ function ThrottleCurvePreview({ curve, hover }: { curve: ThrottleCurve; hover: n
     return `${(s * 100).toFixed(1)},${(44 - applyThrottleCurve(s, curve) * 40).toFixed(1)}`
   }).join(' ')
   const hoverY = 44 - hover * 40
+  const reachable = hover <= curve.limit + 1e-6
+  const hoverX = reachable ? stickForThrottle(hover, curve) * 100 : null
 
   return (
     <svg className="h-12 w-full rounded-lg border border-sidebar-border/60 bg-background/40 p-1" viewBox="0 0 100 46" preserveAspectRatio="none" role="img" aria-label="Throttle curve preview">
       <line x1="0" y1="44" x2="100" y2="4" stroke="currentColor" strokeOpacity="0.14" strokeWidth="0.8" />
       <line x1="0" y1={hoverY} x2="100" y2={hoverY} stroke="#10b981" strokeDasharray="2 2" strokeOpacity="0.7" strokeWidth="0.9" />
+      {hoverX !== null && (
+        <line x1={hoverX} y1="4" x2={hoverX} y2="44" stroke="#8b5cf6" strokeDasharray="2 2" strokeOpacity="0.7" strokeWidth="0.9" />
+      )}
       <polyline points={points} fill="none" stroke="#8b5cf6" strokeWidth="1.8" strokeLinejoin="round" />
+      {hoverX !== null && <circle cx={hoverX} cy={hoverY} r="2.2" fill="#10b981" stroke="#8b5cf6" strokeWidth="0.9" />}
     </svg>
   )
 }
@@ -292,7 +300,9 @@ export default function FpvPanel() {
   const hasRatesOverride = Object.hasOwn(state.rates, profile.id)
   const throttle = activeThrottle(state)
   const hasThrottleOverride = Object.hasOwn(state.throttle, profile.id)
-  const hover = hoverThrottle(profile)
+  const hover = hoverThrottleForBattery(profile, 0.65, state.batterySag)
+  const hoverReachable = hover <= throttle.limit + 1e-6
+  const hoverStick = stickForThrottle(hover, throttle)
   const tilt = activeTilt(state)
   const fov = activeFov(state)
 
@@ -549,21 +559,27 @@ export default function FpvPanel() {
                 <span className="flex items-center gap-2">
                   <span>Throttle Curve</span>
                   <span className="font-mono text-[10px] text-sidebar-foreground/55 tabular-nums">
-                    {Math.round(throttle.mid * 100)}% mid · {Math.round(throttle.limit * 100)}% cap
+                    {Math.round(throttle.mid * 100)}% mid · {throttle.expo.toFixed(2)} expo · {Math.round(throttle.limit * 100)}% cap
                   </span>
                 </span>
                 <ChevronIcon open={throttleOpen} />
               </button>
               {throttleOpen && (
                 <div className="flex flex-col gap-2 border-t border-sidebar-border/60 p-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] text-sidebar-foreground/65">
-                      Hover at {Math.round(hover * 100)}% throttle
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={hoverReachable ? 'text-[11px] text-sidebar-foreground/65' : 'text-[11px] font-medium text-amber-600 dark:text-amber-400'}>
+                      {hoverReachable
+                        ? `Hover at ${Math.round(hoverStick * 100)}% stick (${Math.round(hover * 100)}% thr)`
+                        : `Limit below hover (${Math.round(hover * 100)}% thr needed)`}
                     </span>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 shrink-0">
                       <button
                         type="button"
-                        onClick={() => patchThrottle({ mid: Math.round(hover * 100) / 100 })}
+                        onClick={() =>
+                          patchThrottle({
+                            mid: clamp(Math.round((hover / Math.max(0.01, throttle.limit)) * 100) / 100, 0.1, 0.8),
+                          })
+                        }
                         className="rounded px-1.5 py-0.5 text-[10px] font-medium text-emerald-600 hover:bg-sidebar-accent dark:text-emerald-400"
                       >
                         Match hover
@@ -583,7 +599,7 @@ export default function FpvPanel() {
                   <RangeRow
                     label="Mid"
                     value={Math.round(throttle.mid * 100)}
-                    min={20}
+                    min={10}
                     max={80}
                     unit="%"
                     onChange={(v) => patchThrottle({ mid: v / 100 })}
