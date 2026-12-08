@@ -73,8 +73,8 @@ kbd {
   box-sizing: border-box;
   padding: 22px;
   border-radius: 16px;
-  border: 1px solid #262a30;
-  background: linear-gradient(180deg, #181b1f 0%, #131518 100%);
+  border: 1px solid #27272a;
+  background: linear-gradient(180deg, #18181b 0%, #0d0d0f 100%);
   color: inherit;
   text-decoration: none;
   transition:
@@ -83,23 +83,23 @@ kbd {
 }
 
 .demo:hover {
-  border-color: #6ef2d4;
+  border-color: #8b5cf6;
   transform: translateY(-2px);
 }
 
 .demo:focus-visible {
-  outline: 2px solid #6ef2d4;
+  outline: 2px solid #8b5cf6;
   outline-offset: 2px;
 }
 
 .step {
-  color: #5a5e66;
+  color: #52525e;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 
 .airframe {
-  color: #6ef2d4;
+  color: #a78bfa;
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.08em;
@@ -114,7 +114,7 @@ kbd {
 
 .demo p {
   margin: 0;
-  color: #a6a39c;
+  color: #9f9faa;
   font-size: 14px;
   line-height: 1.55;
   flex: 1;
@@ -130,14 +130,14 @@ kbd {
   font-size: 11px;
   padding: 3px 8px;
   border-radius: 999px;
-  background: #1f2328;
-  color: #c9c6bf;
+  background: #27272a;
+  color: #e4e4e7;
 }
 
 .go {
   margin-top: 4px;
   font-weight: 600;
-  color: #eceae6;
+  color: #fafafa;
 }
 
 .community {
@@ -166,31 +166,31 @@ kbd {
   padding: 14px 16px;
   border-radius: 14px;
   border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.03);
+  background: #18181b;
   color: inherit;
   text-decoration: none;
 }
 
 .community a:hover {
-  border-color: rgba(110, 242, 212, 0.4);
+  border-color: rgba(139, 92, 246, 0.55);
 }
 
 .community a:focus-visible {
-  outline: 2px solid #6ef2d4;
+  outline: 2px solid #8b5cf6;
   outline-offset: 2px;
 }
 
 .community .by {
   align-self: baseline;
   font-size: 12px;
-  color: #a6a39c;
+  color: #9f9faa;
 }
 
 .community .text {
   grid-column: 1 / -1;
   font-size: 13px;
   line-height: 1.45;
-  color: #a6a39c;
+  color: #9f9faa;
 }
 
 footer {
@@ -202,9 +202,9 @@ footer {
 }
 
 footer a {
-  color: #a6a39c;
+  color: #9f9faa;
 }
 
 footer a:hover {
-  color: #eceae6;
+  color: #fafafa;
 }

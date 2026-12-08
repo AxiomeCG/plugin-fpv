@@ -189,12 +189,16 @@ export type DroneProfile = {
   /** Default rate profile shipped with the frame. */
   rates: RateProfile
   battery: BatterySpec
-  /** Look of the third-person model: props in ducts, or an open X frame. */
+  /** Look of the third-person model: props in ducts, open X, Armattan Ti cage, or cinematic. */
   category: DroneCategory
   fov: number
   cinematic?: CinematicSpec
-  style: 'ducted' | 'open' | 'cinematic'
-  /** Accent colour of the model (ducts / arms). */
+  style: 'ducted' | 'open' | 'armattan' | 'cinematic'
+  /** Optional manufacturer / series label (e.g. 'Armattan', 'DJI'). */
+  brand?: string
+  /** Concise airframe subtitle shown in selector cards. */
+  summary?: string
+  /** Accent colour of the model (ducts / arms / titanium hardware). */
   color: string
   /** Level ("angle") mode: max tilt, degrees, and self-level strength, 1/s. */
   angleLimit: number

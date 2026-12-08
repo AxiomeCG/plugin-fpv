@@ -32,10 +32,11 @@ function setText(el: { textContent: string | null } | null, val: string): void {
 }
 
 const FONT = 'Inter, "SF Pro Display", system-ui, -apple-system, "Segoe UI", sans-serif'
-const INK = '#ffffff'
-const MUTED = 'rgba(255,255,255,0.68)'
-const FAINT = 'rgba(255,255,255,0.20)'
-const MINT = '#6ef2d4'
+const INK = '#e4e4e7'
+const MUTED = '#9f9faa'
+const FAINT = 'rgba(255,255,255,0.18)'
+const MINT = '#8b5cf6'
+const EMERALD = '#34d399'
 const SKY = '#67d5ff'
 const AMBER = '#ffc857'
 const ORANGE = '#ff8a3d'
@@ -48,11 +49,11 @@ const MODE_COLORS: Record<CinematicMode, string> = {
 }
 
 const glass: CSSProperties = {
-  background: 'rgba(12,15,20,0.48)',
-  border: '1px solid rgba(255,255,255,0.15)',
+  background: 'rgba(13,13,15,0.74)',
+  border: '1px solid rgba(255,255,255,0.10)',
   backdropFilter: 'blur(14px) saturate(145%)',
   WebkitBackdropFilter: 'blur(14px) saturate(145%)',
-  boxShadow: '0 6px 22px rgba(0,0,0,0.28)',
+  boxShadow: '0 6px 22px rgba(0,0,0,0.36)',
 }
 
 const railBtn = (compact: boolean): CSSProperties => ({
@@ -257,7 +258,7 @@ export function CinematicHud({
       : sim.rthActive || braking
         ? AMBER
         : sim.armed
-          ? MINT
+          ? EMERALD
           : 'rgba(255,255,255,0.55)'
     setText(refs.statusText.current, settings.view === 'chase' ? `${statusLabel} · 3RD` : statusLabel)
     if (refs.statusDot.current && refs.statusDot.current.style.background !== statusColor) {
@@ -271,7 +272,7 @@ export function CinematicHud({
     }
 
     // Obstacle sensing badge.
-    const oasTone = !oasOn ? MUTED : minWarnObs < stopDist * 1.4 ? RED : minWarnObs < warnDist ? AMBER : MINT
+    const oasTone = !oasOn ? MUTED : minWarnObs < stopDist * 1.4 ? RED : minWarnObs < warnDist ? AMBER : EMERALD
     if (refs.oasBadge.current) {
       refs.oasBadge.current.style.color = oasTone
       refs.oasBadge.current.style.borderColor = oasOn && minWarnObs < warnDist ? oasTone : 'rgba(255,255,255,0.15)'
@@ -282,7 +283,7 @@ export function CinematicHud({
     const soc = clamp(sim.battery.soc, 0, 1)
     const pct = Math.round(soc * 100)
     const mins = Math.max(0, Math.round(soc * 34))
-    const battColor = soc < 0.15 ? RED : soc < 0.3 ? AMBER : MINT
+    const battColor = soc < 0.15 ? RED : soc < 0.3 ? AMBER : EMERALD
     setText(refs.battText.current, !sim.batterySag || narrow || deckMode ? `${pct}%` : `${pct}% · ${mins}m`)
     if (refs.battFill.current) {
       refs.battFill.current.style.width = `${pct}%`
@@ -297,7 +298,7 @@ export function CinematicHud({
         ? AMBER
         : sim.armed
           ? 'rgba(255,255,255,0.22)'
-          : 'rgba(110,242,212,0.55)'
+          : 'rgba(139,92,246,0.60)'
       refs.takeoffBtn.current.style.color = sim.autoLanding ? AMBER : sim.armed ? INK : MINT
     }
     if (refs.rthBtn.current) {
@@ -575,7 +576,7 @@ export function CinematicHud({
                       borderRadius: 999,
                       padding: narrow ? '4px 8px' : '4px 10px',
                       background: active ? MODE_COLORS[m] : 'transparent',
-                      color: active ? '#0d1014' : MUTED,
+                      color: active ? (m === 'cine' ? '#fafafa' : '#0d0d0f') : MUTED,
                       fontFamily: FONT,
                       fontSize: 11,
                       fontWeight: 700,
@@ -604,7 +605,7 @@ export function CinematicHud({
               whiteSpace: 'nowrap',
             }}
           >
-            <span ref={refs.statusDot} style={{ width: 7, height: 7, borderRadius: 999, background: MINT }} />
+            <span ref={refs.statusDot} style={{ width: 7, height: 7, borderRadius: 999, background: EMERALD }} />
             <span ref={refs.statusText}>READY</span>
           </div>
         </div>
@@ -655,7 +656,7 @@ export function CinematicHud({
               fontSize: 11,
               fontWeight: 600,
               letterSpacing: '0.06em',
-              color: MINT,
+              color: EMERALD,
               whiteSpace: 'nowrap',
             }}
           >
@@ -680,7 +681,7 @@ export function CinematicHud({
                 whiteSpace: 'nowrap',
               }}
             >
-              <span style={{ color: MINT, fontSize: 10 }}>GPS</span>
+              <span style={{ color: EMERALD, fontSize: 10 }}>GPS</span>
               <span>24</span>
             </div>
           )}
@@ -710,7 +711,7 @@ export function CinematicHud({
             >
               <span
                 ref={refs.battFill}
-                style={{ position: 'absolute', inset: 0, right: 'auto', width: '100%', borderRadius: 999, background: MINT }}
+                style={{ position: 'absolute', inset: 0, right: 'auto', width: '100%', borderRadius: 999, background: EMERALD }}
               />
             </span>
             <span ref={refs.battText}>100%</span>
@@ -735,7 +736,7 @@ export function CinematicHud({
                 padding: 0,
                 borderRadius: 999,
                 color: isFullscreen ? MINT : INK,
-                borderColor: isFullscreen ? 'rgba(110,242,212,0.55)' : 'rgba(255,255,255,0.15)',
+                borderColor: isFullscreen ? 'rgba(139,92,246,0.60)' : 'rgba(255,255,255,0.15)',
                 fontFamily: FONT,
                 fontSize: 13,
                 lineHeight: 1,
@@ -968,7 +969,7 @@ export function CinematicHud({
               height: compact ? 38 : 46,
               borderRadius: '50%',
               border: '2.5px solid rgba(255,255,255,0.9)',
-              background: 'rgba(12,15,20,0.45)',
+              background: 'rgba(13,13,15,0.74)',
               display: 'grid',
               placeItems: 'center',
               cursor: 'pointer',

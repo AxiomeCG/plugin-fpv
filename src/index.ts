@@ -5,6 +5,7 @@
  * three.js collision world and FPV camera, and the R3F runtime the lab
  * sandbox mounts. The Pascal plugin manifest arrives in phase 1.
  */
+export { fpvHostPanel, fpvPlugin, fpvPresentation } from './manifest'
 export { MotorSound } from './audio/motor-sound'
 export { ChaseCamera } from './camera/chase-camera'
 export {

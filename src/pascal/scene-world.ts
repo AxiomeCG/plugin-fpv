@@ -1,11 +1,14 @@
 import { type AnyNodeId, sceneRegistry } from '@pascal-app/core'
 import { DoubleSide, type InstancedMesh, type Material, type Mesh, type Object3D, Ray, Sphere, Vector3 } from 'three'
-import { type BreakableWorld, breakableGlass, isGlassLike, isMaterialInvisible } from '../collision/breakable-world'
+import { type BreakableWorld, breakableGlass, isGlassLike } from '../collision/breakable-world'
 import { BvhWorld } from '../collision/bvh-world'
 import { compositeWorld } from '../collision/composite-world'
 import { floorWorld } from '../collision/simple-worlds'
 import type { FlightWorld, Vec3 } from '../flight'
 import { isOperableDoor, SceneDoors } from './doors'
+import { isNonSolid, isRenderedSurface, isTreeVisible, PASS_THROUGH, SKIPPED_MESH_RE } from './world-filters'
+
+export { isNonSolid, isRenderedSurface, isTreeVisible, PASS_THROUGH, SKIPPED_MESH_RE }
 
 /**
  * Node kinds a drone can hit. Each contributes only its OWN meshes (see
@@ -60,21 +63,11 @@ const GLASS_KINDS = new Set<string>(['window', 'door', 'skylight', 'item', 'proc
 const SCENERY_ROOTS = ['environment-surroundings-root']
 
 /**
- * Scenery you fly through, by object or material name: water, grass and
- * flowers, birds, far-forest billboards, light pools and soft shadows on the
- * ground, and tree canopies (their trunks stay solid).
- */
-const PASS_THROUGH = /sea|water|river|grass|flower|bird|impostor|pool|shadow|beam|leaves|foliage|canopy/i
-
-/**
  * Scenery wholly farther than this from the site's origin (m) stays out of
- * the collision world: the skyline ring and far forests are kilometres of
- * triangles no drone reaches on one pack.
+ * the collision world: distant skyline buildings and far forests are kilometres
+ * of geometry no drone needs to hit, while neighborhood streets/houses/trees stay solid.
  */
-const SCENERY_REACH = 600
-
-/** Helper meshes the host keeps inside solid nodes (boolean cut-outs, collision proxies). */
-const SKIPPED_MESH_NAMES = new Set(['cutout', 'collision-mesh'])
+const SCENERY_REACH = 260
 
 export type SolidRoot = { id: AnyNodeId; object: Object3D; kind: string }
 
@@ -135,6 +128,7 @@ export function solidRoots(): SolidRoot[] {
  * geometry, and a hosted window's glass is judged as the window's.
  */
 function ownMeshes(root: Object3D, registered: ReadonlySet<Object3D>, out: Mesh[]): void {
+  if (!isTreeVisible(root)) return
   const walk = (object: Object3D) => {
     if (!object.visible) return
     const mesh = object as Mesh
@@ -172,21 +166,16 @@ export function sceneryMeshes(scene: Object3D): Mesh[] {
   const walk = (object: Object3D) => {
     if (!object.visible || PASS_THROUGH.test(object.name)) return
     const mesh = object as Mesh
-    const solid = mesh.isMesh && !mesh.userData.noCollide && !isNonSolid(mesh) && !PASS_THROUGH.test(materialNames(mesh))
+    const solid =
+      mesh.isMesh &&
+      isRenderedSurface(mesh) &&
+      !isNonSolid(mesh) &&
+      !PASS_THROUGH.test(materialNames(mesh))
     if (solid && inReach(mesh)) out.push(mesh)
     for (const child of object.children) walk(child)
   }
   for (const name of SCENERY_ROOTS) for (const root of scene.getObjectsByProperty('name', name)) walk(root)
   return out
-}
-
-/**
- * Meshes that must never collide: helpers, hitboxes whose material is
- * invisible (Pascal windows carry full-size ones — they would turn every open
- * window into a wall), and presentation-only backdrops.
- */
-function isNonSolid(mesh: Mesh): boolean {
-  return SKIPPED_MESH_NAMES.has(mesh.name) || isMaterialInvisible(mesh) || (mesh.userData as { pascalExport?: string }).pascalExport === 'strip'
 }
 
 export type SceneWorld = {
@@ -230,7 +219,7 @@ export function buildSceneWorld(breakSpeed: () => number, scene?: Object3D): Sce
   const collidable = (root: Object3D) => {
     const out: Mesh[] = []
     ownMeshes(root, registered, out)
-    return out.filter((mesh) => !mesh.userData.noCollide && !isNonSolid(mesh))
+    return out.filter((mesh) => isRenderedSurface(mesh) && !isNonSolid(mesh))
   }
   for (const { id, object, kind } of solidRoots()) {
     if (kind === 'door' && isOperableDoor(id)) {
@@ -240,7 +229,7 @@ export function buildSceneWorld(breakSpeed: () => number, scene?: Object3D): Sce
     own.length = 0
     ownMeshes(object, registered, own)
     for (const mesh of own) {
-      if (mesh.userData.noCollide || isNonSolid(mesh)) continue
+      if (!isRenderedSurface(mesh) || isNonSolid(mesh)) continue
       if (isPaneGlass(mesh, kind)) panes.push(mesh)
       else solid.push(mesh)
     }

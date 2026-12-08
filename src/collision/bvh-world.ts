@@ -13,6 +13,7 @@ import {
 } from 'three'
 import { type HitPointInfo, MeshBVH } from 'three-mesh-bvh'
 import type { Contact, FlightWorld, Vec3 } from '../flight'
+import { isSingleMaterialInvisible } from './breakable-world'
 
 /** Ground-effect probe length: nothing below this matters to a 5" prop. */
 const GROUND_PROBE = 0.5
@@ -54,30 +55,75 @@ export class BvhWorld implements FlightWorld {
 
   /**
    * Bake exactly these meshes (no traversal) into one world-space BVH.
-   * Instanced meshes contribute every instance.
+   * Instanced meshes contribute every instance; drawRange, invisible material
+   * groups, and degenerate/zero-scale triangles are skipped so placeholder and
+   * interaction meshes never become phantom colliders.
    */
   static fromMeshes(meshes: readonly Mesh[]): BvhWorld {
     const positions: number[] = []
-    const v = new Vector3()
+    const va = new Vector3()
+    const vb = new Vector3()
+    const vc = new Vector3()
+    const ab = new Vector3()
+    const ac = new Vector3()
+    const cross = new Vector3()
     const instance = new Matrix4()
     const world = new Matrix4()
+    const ranges: Array<[number, number]> = []
+
     for (const mesh of meshes) {
       mesh.updateWorldMatrix(true, false)
       const geometry = mesh.geometry
-      const position = geometry.getAttribute('position')
+      const position = geometry?.getAttribute('position')
       if (!position) continue
       const index = geometry.getIndex()
-      const count = index ? index.count : position.count
+      const totalCount = index ? index.count : position.count
+      const drawStart = Math.max(0, geometry.drawRange.start)
+      const drawEnd = Number.isFinite(geometry.drawRange.count)
+        ? Math.min(totalCount, drawStart + Math.max(0, geometry.drawRange.count))
+        : totalCount
+      if (drawEnd - drawStart < 3) continue
+
+      ranges.length = 0
+      const material = mesh.material
+      if (Array.isArray(material)) {
+        if (geometry.groups.length > 0) {
+          for (const g of geometry.groups) {
+            if (isSingleMaterialInvisible(material[g.materialIndex ?? 0])) continue
+            const rStart = Math.max(drawStart, g.start)
+            const rEnd = Math.min(drawEnd, g.start + g.count)
+            if (rEnd - rStart >= 3) ranges.push([rStart, rEnd])
+          }
+        } else {
+          if (material.length === 0 || material.every(isSingleMaterialInvisible)) continue
+          ranges.push([drawStart, drawEnd])
+        }
+      } else {
+        if (material && isSingleMaterialInvisible(material)) continue
+        ranges.push([drawStart, drawEnd])
+      }
+      if (ranges.length === 0) continue
+
       const instanced = mesh as unknown as InstancedMesh
       const copies = instanced.isInstancedMesh ? instanced.count : 1
       for (let c = 0; c < copies; c++) {
         if (instanced.isInstancedMesh) {
           instanced.getMatrixAt(c, instance)
           world.multiplyMatrices(mesh.matrixWorld, instance)
-        } else world.copy(mesh.matrixWorld)
-        for (let i = 0; i < count; i++) {
-          v.fromBufferAttribute(position, index ? index.getX(i) : i).applyMatrix4(world)
-          positions.push(v.x, v.y, v.z)
+        } else {
+          world.copy(mesh.matrixWorld)
+        }
+        for (const [rStart, rEnd] of ranges) {
+          for (let i = rStart; i + 2 < rEnd; i += 3) {
+            va.fromBufferAttribute(position, index ? index.getX(i) : i).applyMatrix4(world)
+            vb.fromBufferAttribute(position, index ? index.getX(i + 1) : i + 1).applyMatrix4(world)
+            vc.fromBufferAttribute(position, index ? index.getX(i + 2) : i + 2).applyMatrix4(world)
+            ab.subVectors(vb, va)
+            ac.subVectors(vc, va)
+            cross.crossVectors(ab, ac)
+            if (cross.lengthSq() < 1e-12) continue
+            positions.push(va.x, va.y, va.z, vb.x, vb.y, vb.z, vc.x, vc.y, vc.z)
+          }
         }
       }
     }
@@ -85,7 +131,7 @@ export class BvhWorld implements FlightWorld {
     if (positions.length === 0) positions.push(0, -1e6, 0, 0, -1e6, 0, 0, -1e6, 0)
     const merged = new BufferGeometry()
     merged.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3))
-    return new BvhWorld(new MeshBVH(merged))
+    return new BvhWorld(new MeshBVH(merged, { maxDepth: 64 }))
   }
 
   /** World-space bounds of everything baked in. */

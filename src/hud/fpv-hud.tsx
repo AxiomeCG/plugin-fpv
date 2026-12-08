@@ -20,10 +20,11 @@ function setStyle(el: HTMLElement | null, key: 'background' | 'color' | 'width' 
 const WARN_CELL = 3.5
 const LAND_CELL = 3.3
 
-const INK = '#ffffff'
-const MUTED = 'rgba(255,255,255,0.62)'
-const FAINT = 'rgba(255,255,255,0.28)'
-const ACCENT = '#6ef2d4'
+const INK = '#e4e4e7'
+const MUTED = '#9f9faa'
+const FAINT = 'rgba(255,255,255,0.22)'
+const ACCENT = '#8b5cf6'
+const EMERALD = '#34d399'
 const AMBER = '#ffc857'
 const RED = '#ff5d5d'
 const FONT = 'Inter, "SF Pro Display", system-ui, -apple-system, "Segoe UI", sans-serif'
@@ -37,6 +38,7 @@ const ROOT: CSSProperties = {
   color: INK,
   fontFamily: FONT,
   fontVariantNumeric: 'tabular-nums',
+  textShadow: '0 1px 4px rgba(0,0,0,0.8)',
 }
 
 /** Translucent chip with the scene blurred behind it. */
@@ -47,11 +49,11 @@ const glass = (u: number): CSSProperties => ({
   gap: 8 * u,
   padding: `${5 * u}px ${12 * u}px`,
   borderRadius: 999,
-  background: 'rgba(14,16,20,0.34)',
-  border: '1px solid rgba(255,255,255,0.14)',
+  background: 'rgba(13,13,15,0.72)',
+  border: '1px solid rgba(255,255,255,0.10)',
   backdropFilter: 'blur(12px) saturate(140%)',
   WebkitBackdropFilter: 'blur(12px) saturate(140%)',
-  boxShadow: '0 6px 24px rgba(0,0,0,0.22)',
+  boxShadow: '0 6px 24px rgba(0,0,0,0.32)',
   whiteSpace: 'nowrap',
 })
 
@@ -107,7 +109,7 @@ function Tape(props: {
       </g>
       {/* Pointer box with the live value */}
       <g transform={`translate(0 ${mid})`}>
-        <rect x={boxX} y={-boxH / 2} width={boxW} height={boxH} rx={7 * u} fill="rgba(14,16,20,0.55)" stroke={ACCENT} strokeWidth={1.2 * u} />
+        <rect x={boxX} y={-boxH / 2} width={boxW} height={boxH} rx={7 * u} fill="rgba(13,13,15,0.82)" stroke={ACCENT} strokeWidth={1.2 * u} />
         <path
           d={side === 'left' ? `M${boxX + boxW} ${-5 * u}l${6 * u} ${5 * u}l${-6 * u} ${5 * u}z` : `M${boxX} ${-5 * u}l${-6 * u} ${5 * u}l${6 * u} ${5 * u}z`}
           fill={ACCENT}
@@ -222,7 +224,7 @@ export function FpvHud({
     const chaseView = settings.view === 'chase'
     const flightMode = sim.turtle ? 'TURTLE' : sim.mode === 'angle' ? 'LEVEL' : 'ACRO'
     setText(refs.mode.current, chaseView ? `${flightMode} · CHASE` : flightMode)
-    setStyle(refs.dot.current, 'background', sim.crash ? RED : sim.turtle ? AMBER : sim.armed ? ACCENT : 'rgba(255,255,255,0.35)')
+    setStyle(refs.dot.current, 'background', sim.crash ? RED : sim.turtle ? AMBER : sim.armed ? EMERALD : 'rgba(255,255,255,0.35)')
 
     // Battery chip.
     const battery = sim.battery
@@ -231,7 +233,7 @@ export function FpvHud({
     setText(refs.volt.current, `${battery.voltage.toFixed(battery.spec.cells > 1 ? 1 : 2)} V`)
     setStyle(refs.volt.current, 'color', tone)
     setStyle(refs.fuel.current, 'width', `${Math.max(0, Math.min(1, battery.soc)) * 100}%`)
-    setStyle(refs.fuel.current, 'background', tone === INK ? ACCENT : tone)
+    setStyle(refs.fuel.current, 'background', tone === INK ? EMERALD : tone)
 
     const t = armedTime.current
     setText(refs.timer.current, `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`)
@@ -419,7 +421,7 @@ export function FpvHud({
           !deckMode &&
           [cx - box - 8 * u, cx + 8 * u].map((x, i) => (
             <g key={i === 0 ? 'left' : 'right'} transform={`translate(${x} ${h - box - 20 * u})`}>
-              <rect width={box} height={box} rx={12 * u} fill="rgba(14,16,20,0.34)" stroke="rgba(255,255,255,0.14)" />
+              <rect width={box} height={box} rx={12 * u} fill="rgba(13,13,15,0.72)" stroke="rgba(255,255,255,0.12)" />
               <line x1={box / 2} y1={8 * u} x2={box / 2} y2={box - 8 * u} stroke={FAINT} strokeWidth={1 * u} />
               <line x1={8 * u} y1={box / 2} x2={box - 8 * u} y2={box / 2} stroke={FAINT} strokeWidth={1 * u} />
               <circle ref={i === 0 ? refs.left : refs.right} cx={box / 2} cy={box / 2} r={5 * u} fill={ACCENT} />
@@ -486,7 +488,7 @@ export function FpvHud({
               height: 28,
               padding: 0,
               color: isFullscreen ? ACCENT : INK,
-              borderColor: isFullscreen ? 'rgba(110,242,212,0.55)' : 'rgba(255,255,255,0.14)',
+              borderColor: isFullscreen ? 'rgba(139,92,246,0.58)' : 'rgba(255,255,255,0.12)',
               fontFamily: FONT,
               fontSize: 13,
               lineHeight: 1,

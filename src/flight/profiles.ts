@@ -38,6 +38,20 @@ export const boundingRadius = (profile: DroneProfile): number =>
 const WHOOP_MOTORS = quadX(0.065)
 const CINEWHOOP_MOTORS = quadX(0.136)
 const FREESTYLE_MOTORS = quadX(0.225)
+// Armattan deadcat & stretched-X geometries with exact zero-sum CG balance.
+const MARMOTTE_MOTORS: DroneProfile['motors'] = [
+  { x: 0.074, z: 0.077, spin: -1 },
+  { x: 0.092, z: -0.077, spin: 1 },
+  { x: -0.074, z: 0.077, spin: 1 },
+  { x: -0.092, z: -0.077, spin: -1 },
+]
+const CHAMELEON_MOTORS: DroneProfile['motors'] = [
+  { x: 0.075, z: 0.081, spin: -1 },
+  { x: 0.075, z: -0.081, spin: 1 },
+  { x: -0.075, z: 0.081, spin: 1 },
+  { x: -0.075, z: -0.081, spin: -1 },
+]
+const TADPOLE_MOTORS = quadX(0.128)
 
 /**
  * 65 mm, 1S Tiny Whoop class (≈ 26 g with a 300 mAh cell, 31 mm props in
@@ -203,7 +217,132 @@ export const MINI_4_PRO: DroneProfile = {
   },
 }
 
-export const FPV_PROFILES = [WHOOP_65, CINEWHOOP_3, FREESTYLE_5]
+/**
+ * Armattan Marmotte 5" (6S) — signature Liftoff deadcat freestyle airframe
+ * with machined brushed-titanium camera cage and wide-front arms keeping
+ * propellers out of the FPV view.
+ */
+export const ARMATTAN_MARMOTTE_5: DroneProfile = {
+  id: 'armattan-marmotte-5',
+  label: 'Armattan Marmotte 5" (6S)',
+  brand: 'Armattan',
+  summary: 'Deadcat 5" freestyle · titanium cage · props out of view',
+  mass: 0.67,
+  inertia: { x: 1.25e-3, y: 2.25e-3, z: 1.08e-3 },
+  motors: MARMOTTE_MOTORS,
+  maxThrustPerMotor: 15.2,
+  torqueToThrust: 0.012,
+  propRadius: 0.0648,
+  propPitchSpeed: 52,
+  motorTauUp: 0.024,
+  motorTauDown: 0.044,
+  motorIdle: 0.045,
+  rotorDrag: { xz: 0.30, y: 0.14 },
+  dragArea: { x: 0.0082, y: 0.0135, z: 0.0054 },
+  angularDamping: 1e-4,
+  colliders: quadColliders(MARMOTTE_MOTORS, 0.066, { radius: 0.052, lift: 0.015 }),
+  restitution: 0.2,
+  friction: 0.5,
+  crashSpeed: 4.5,
+  cameraTilt: 28,
+  category: 'fpv',
+  fov: 125,
+  style: 'armattan',
+  color: '#c8cfd8',
+  battery: { cells: 6, capacity: 1300, resistance: 0.038, maxCurrent: 125 },
+  rates: {
+    roll: { kind: 'actual', centerSensitivity: 120, maxRate: 780, expo: 0.25 },
+    pitch: { kind: 'actual', centerSensitivity: 120, maxRate: 780, expo: 0.25 },
+    yaw: { kind: 'actual', centerSensitivity: 100, maxRate: 640, expo: 0.2 },
+  },
+  angleLimit: 55,
+  angleStrength: 8,
+}
+
+/**
+ * Armattan Chameleon Ti 5" (6S) — low-slung stretched-X freestyle frame with
+ * anodized titanium front nose cage and locked-in cornering authority.
+ */
+export const ARMATTAN_CHAMELEON_TI_5: DroneProfile = {
+  id: 'armattan-chameleon-ti-5',
+  label: 'Armattan Chameleon Ti 5" (6S)',
+  brand: 'Armattan',
+  summary: 'Low-slung 5" freestyle tank · Ti nose cage · locked-in',
+  mass: 0.645,
+  inertia: { x: 1.12e-3, y: 2.05e-3, z: 0.96e-3 },
+  motors: CHAMELEON_MOTORS,
+  maxThrustPerMotor: 14.6,
+  torqueToThrust: 0.012,
+  propRadius: 0.0635,
+  propPitchSpeed: 50,
+  motorTauUp: 0.024,
+  motorTauDown: 0.044,
+  motorIdle: 0.045,
+  rotorDrag: { xz: 0.31, y: 0.14 },
+  dragArea: { x: 0.0080, y: 0.0128, z: 0.0050 },
+  angularDamping: 1e-4,
+  colliders: quadColliders(CHAMELEON_MOTORS, 0.065, { radius: 0.048, lift: 0.014 }),
+  restitution: 0.22,
+  friction: 0.5,
+  crashSpeed: 5.0,
+  cameraTilt: 25,
+  category: 'fpv',
+  fov: 124,
+  style: 'armattan',
+  color: '#d4a359',
+  battery: { cells: 6, capacity: 1300, resistance: 0.04, maxCurrent: 120 },
+  rates: {
+    roll: { kind: 'actual', centerSensitivity: 110, maxRate: 720, expo: 0.28 },
+    pitch: { kind: 'actual', centerSensitivity: 110, maxRate: 720, expo: 0.28 },
+    yaw: { kind: 'actual', centerSensitivity: 95, maxRate: 600, expo: 0.22 },
+  },
+  angleLimit: 55,
+  angleStrength: 8,
+}
+
+/**
+ * Armattan Tadpole 3" (3S) — agile 128 mm micro freestyle quad well suited
+ * to flying cleanly through residential interiors, yards, and tight gaps.
+ */
+export const ARMATTAN_TADPOLE_3: DroneProfile = {
+  id: 'armattan-tadpole-3',
+  label: 'Armattan Tadpole 3" (3S)',
+  brand: 'Armattan',
+  summary: 'Agile 3" micro freestyle · ideal around houses & rooms',
+  mass: 0.12,
+  inertia: { x: 7.5e-5, y: 1.35e-4, z: 7.0e-5 },
+  motors: TADPOLE_MOTORS,
+  maxThrustPerMotor: (0.12 * 9.81 * 6.8) / 4,
+  torqueToThrust: 0.0095,
+  propRadius: 0.0381,
+  propPitchSpeed: 38,
+  motorTauUp: 0.019,
+  motorTauDown: 0.034,
+  motorIdle: 0.05,
+  rotorDrag: { xz: 0.55, y: 0.22 },
+  dragArea: { x: 0.0034, y: 0.0062, z: 0.0028 },
+  angularDamping: 2e-5,
+  colliders: quadColliders(TADPOLE_MOTORS, 0.040, { radius: 0.028, lift: 0.009 }),
+  restitution: 0.3,
+  friction: 0.45,
+  crashSpeed: 6.5,
+  cameraTilt: 20,
+  category: 'fpv',
+  fov: 122,
+  style: 'armattan',
+  color: '#94a3b8',
+  battery: { cells: 3, capacity: 550, resistance: 0.055, maxCurrent: 35 },
+  rates: {
+    roll: { kind: 'actual', centerSensitivity: 100, maxRate: 640, expo: 0.25 },
+    pitch: { kind: 'actual', centerSensitivity: 100, maxRate: 640, expo: 0.25 },
+    yaw: { kind: 'actual', centerSensitivity: 85, maxRate: 520, expo: 0.2 },
+  },
+  angleLimit: 55,
+  angleStrength: 6,
+}
+
+export const ARMATTAN_PROFILES = [ARMATTAN_MARMOTTE_5, ARMATTAN_CHAMELEON_TI_5, ARMATTAN_TADPOLE_3]
+export const FPV_PROFILES = [WHOOP_65, CINEWHOOP_3, FREESTYLE_5, ...ARMATTAN_PROFILES]
 export const CINEMATIC_PROFILES = [MINI_4_PRO]
 export const PROFILES: readonly DroneProfile[] = [...FPV_PROFILES, ...CINEMATIC_PROFILES]
 

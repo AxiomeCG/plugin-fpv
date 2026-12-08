@@ -20,9 +20,18 @@ export class MotorSound {
   private whineGain: GainNode | null = null
   private wash: BiquadFilterNode | null = null
   private washGain: GainNode | null = null
+  private glassBuffer: AudioBuffer | null = null
 
   get started(): boolean {
     return this.ctx !== null
+  }
+
+  private createGlassBuffer(ctx: AudioContext): AudioBuffer {
+    const length = Math.floor(ctx.sampleRate * 0.45)
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate)
+    const data = buffer.getChannelData(0)
+    for (let i = 0; i < length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / length) ** 3
+    return buffer
   }
 
   start(): void {
@@ -74,7 +83,8 @@ export class MotorSound {
     oscA.start()
     oscB.start()
     source.start()
-    Object.assign(this, { ctx, master, oscA, oscB, whine, whineGain, wash, washGain })
+    const glassBuffer = this.createGlassBuffer(ctx)
+    Object.assign(this, { ctx, master, oscA, oscB, whine, whineGain, wash, washGain, glassBuffer })
   }
 
   /** Follow the motors. `volume` 0 … 1; 0 fades out without tearing the graph down. */
@@ -105,15 +115,13 @@ export class MotorSound {
     const ctx = this.ctx
     if (!ctx) return
     const t = ctx.currentTime
-    const level = 0.15 + 0.35 * Math.min(1, Math.max(0, intensity))
+    const safeIntensity = Number.isFinite(intensity) ? intensity : 0.5
+    const level = 0.15 + 0.35 * Math.min(1, Math.max(0, safeIntensity))
     const out = ctx.createGain()
     out.gain.value = level
     out.connect(ctx.destination)
 
-    const length = Math.floor(ctx.sampleRate * 0.45)
-    const buffer = ctx.createBuffer(1, length, ctx.sampleRate)
-    const data = buffer.getChannelData(0)
-    for (let i = 0; i < length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / length) ** 3
+    const buffer = this.glassBuffer ?? (this.glassBuffer = this.createGlassBuffer(ctx))
     const crash = ctx.createBufferSource()
     crash.buffer = buffer
     const bright = ctx.createBiquadFilter()
@@ -142,5 +150,6 @@ export class MotorSound {
   dispose(): void {
     void this.ctx?.close()
     this.ctx = null
+    this.glassBuffer = null
   }
 }

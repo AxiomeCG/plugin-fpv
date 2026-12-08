@@ -1,15 +1,18 @@
 import { useScene } from '@pascal-app/core'
 import { useEditor } from '@pascal-app/editor'
-import { useViewer } from '@pascal-app/viewer'
+import { clearIsolation, isIsolationActive, useViewer } from '@pascal-app/viewer'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
 import { Box3, type Mesh, type PerspectiveCamera, Vector3 } from 'three'
 import { type Vec3, vec3 } from '../flight'
 import { DroneModel } from '../fx/drone-model'
 import { GlassShards } from '../fx/glass-shards'
 import { useMobileDeckMode, useTouchEnabled } from '../hud/touch-controls'
+import { useAutoController } from '../runtime/auto-controller'
 import { useFlightKeys, useFlightLoop } from '../runtime/flight-loop'
 import { FlightSession } from '../runtime/session'
+import { FlightOverlay } from './flight-overlay'
 import { activeProfile, glassBreakSpeed, useFpv } from '../store'
 import { useFlight } from './flight-store'
 import { FrameBooster } from './frame-booster'
@@ -25,8 +28,34 @@ type Ready = { session: FlightSession; scene: SceneWorld }
  * viewer scene (a host's `viewerSceneSlot`, or the plugin's viewer
  * presentation); it renders nothing until `useFlight().takeOff()`.
  */
-export function PascalFlight({ modelBaseUrl }: { modelBaseUrl?: string } = {}) {
+export function PascalFlight({
+  modelBaseUrl,
+  renderOverlay = true,
+}: {
+  modelBaseUrl?: string
+  renderOverlay?: boolean
+} = {}) {
   const phase = useFlight((s) => s.phase)
+  const hasError = useFlight((s) => s.error !== null)
+
+  useAutoController()
+
+  useEffect(() => {
+    if (!renderOverlay || (phase !== 'flying' && !hasError)) return
+    const host = document.createElement('div')
+    host.setAttribute('data-fpv-overlay-root', '')
+    host.className = 'dark'
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    root.render(<FlightOverlay />)
+    return () => {
+      queueMicrotask(() => {
+        root.unmount()
+        host.remove()
+      })
+    }
+  }, [renderOverlay, phase, hasError])
+
   return phase === 'flying' ? <ActiveFlight modelBaseUrl={modelBaseUrl} /> : null
 }
 
@@ -56,6 +85,9 @@ function prepareHost(restore: Restore): void {
     const previous = viewer.levelMode
     viewer.setLevelMode('stacked')
     restore.push(() => useViewer.getState().setLevelMode(previous))
+  }
+  if (isIsolationActive()) {
+    clearIsolation()
   }
   if (viewer.wallMode !== 'up') {
     const previous = viewer.wallMode
@@ -167,7 +199,13 @@ function ActiveFlight({ modelBaseUrl }: { modelBaseUrl?: string }) {
     let frames = 0
     const started = performance.now()
     let raf = requestAnimationFrame(function wait() {
-      if (++frames < 3 || (!itemsSettled() && performance.now() - started < 5000)) {
+      const elapsed = performance.now() - started
+      const dirtySize = useScene.getState().dirtyNodes?.size ?? 0
+      if (
+        ++frames < 6 ||
+        (dirtySize > 0 && elapsed < 2000) ||
+        (!itemsSettled() && elapsed < 4500)
+      ) {
         raf = requestAnimationFrame(wait)
         return
       }

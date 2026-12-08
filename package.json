@@ -1,8 +1,11 @@
 {
   "name": "@pascal-app/plugin-fpv",
   "version": "0.0.1",
-  "private": true,
   "description": "FPV and cinematic drone flight simulator for Pascal: fly Tiny Whoops, Cinewhoops, 5\" freestyle quads, and DJI Mini 4 Pro through buildings, scans, and digital twins on desktop and mobile.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AxiomeCG/plugin-fpv.git"
+  },
   "license": "MIT",
   "type": "module",
   "main": "./src/index.ts",
@@ -11,6 +14,10 @@
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"
+    },
+    "./pascal": {
+      "types": "./src/pascal/index.ts",
+      "default": "./src/pascal/index.ts"
     },
     "./flight": {
       "types": "./src/flight/index.ts",
@@ -41,6 +48,9 @@
     "build:lab": "bun run --cwd lab build",
     "check-types:lab": "bun run --cwd lab check-types"
   },
+  "dependencies": {
+    "three-mesh-bvh": "^0.9.8"
+  },
   "devDependencies": {
     "@react-three/fiber": "9.6.1",
     "@types/bun": "1.3.14",
@@ -49,15 +59,28 @@
     "@types/three": "0.184.1",
     "react": "19.2.7",
     "three": "0.186.0",
-    "three-mesh-bvh": "0.9.10",
     "typescript": "6.0.3",
     "zustand": "5.0.11"
   },
   "peerDependencies": {
+    "@pascal-app/core": ">=1.0.0-beta.6 <2",
+    "@pascal-app/editor": ">=1.0.0-beta.6 <2",
+    "@pascal-app/viewer": ">=1.0.0-beta.6 <2",
     "@react-three/fiber": "^9",
     "react": "^18 || ^19",
+    "react-dom": "^18 || ^19",
     "three": "^0.185 || ^0.186",
-    "three-mesh-bvh": "^0.9.8",
     "zustand": "^5"
+  },
+  "peerDependenciesMeta": {
+    "@pascal-app/core": {
+      "optional": true
+    },
+    "@pascal-app/editor": {
+      "optional": true
+    },
+    "@pascal-app/viewer": {
+      "optional": true
+    }
   }
 }

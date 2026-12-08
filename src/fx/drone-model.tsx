@@ -92,6 +92,155 @@ function disposeSceneResources(roots: Object3D[]): void {
 }
 
 /**
+ * Signature Armattan chassis: matte 3K dark carbon-fiber bottom & top plates,
+ * swept deadcat / stretched-X arms reaching each motor hub, machined brushed
+ * titanium/aluminum front camera cage (side cheek plates, upper roll-bar
+ * bridge, front bumper), 4 standoffs, top-mounted LiPo + strap, stubby rear
+ * VTX antenna, anodized motor bells + prop nuts, and optional action-cam
+ * mount on 5" freestyle frames.
+ */
+function buildArmattanModel(profile: DroneProfile): ModelHandle {
+  const group = new Group()
+  group.name = `armattan-drone-model:${profile.id}`
+  group.userData.noCollide = true
+
+  const armReach = Math.max(...profile.motors.map((m) => Math.hypot(m.x, m.z)))
+  const disc = profile.colliders[0]?.radius ?? profile.propRadius
+  const s = armReach / 0.12 // 1.0 on 5" (~225 mm), ~0.55 on 3" Tadpole
+
+  const carbon = new MeshStandardMaterial({ color: '#17191d', roughness: 0.62, metalness: 0.25 })
+  const titanium = new MeshStandardMaterial({ color: profile.color, roughness: 0.24, metalness: 0.85 })
+  const strapMat = new MeshStandardMaterial({ color: '#8b5cf6', roughness: 0.55, metalness: 0.1 })
+  const batteryMat = new MeshStandardMaterial({ color: '#27272a', roughness: 0.5, metalness: 0.2 })
+  const lensMat = new MeshStandardMaterial({ color: '#090a0d', roughness: 0.12, metalness: 0.85 })
+  const propMat = new MeshStandardMaterial({
+    color: '#e4e4e7',
+    transparent: true,
+    opacity: 0.28,
+    side: DoubleSide,
+    depthWrite: false,
+  })
+
+  const geometries: BufferGeometry[] = []
+  const mesh = (
+    geometry: BoxGeometry | CylinderGeometry | CircleGeometry,
+    material: MeshStandardMaterial,
+  ) => {
+    geometries.push(geometry)
+    const m = new Mesh(geometry, material)
+    m.userData.noCollide = true
+    group.add(m)
+    return m
+  }
+
+  const plateW = 0.044 * s
+  const plateLen = armReach * 1.38
+  const deckH = 0.026 * s
+
+  // Lower carbon main plate & upper carbon top plate.
+  const bottomPlate = mesh(new BoxGeometry(plateW, 0.003 * s, plateLen), carbon)
+  bottomPlate.position.set(0, -deckH * 0.35, armReach * 0.06)
+
+  const topPlate = mesh(new BoxGeometry(plateW * 0.9, 0.0025 * s, armReach * 1.1), carbon)
+  topPlate.position.set(0, deckH * 0.52, armReach * 0.12)
+
+  // Stack core & 4 anodized titanium standoffs.
+  const stack = mesh(new BoxGeometry(plateW * 0.72, deckH * 0.75, plateLen * 0.45), batteryMat)
+  stack.position.set(0, 0.003 * s, armReach * 0.06)
+
+  for (const sx of [-plateW * 0.36, plateW * 0.36]) {
+    for (const sz of [-armReach * 0.34, armReach * 0.52]) {
+      const standoff = mesh(new CylinderGeometry(0.0022 * s, 0.0022 * s, deckH * 0.9, 10), titanium)
+      standoff.position.set(sx, deckH * 0.08, sz)
+    }
+  }
+
+  // Signature machined titanium front camera cage: cheek plates, roll-bar bridge, nose bumper.
+  const cageZ = -armReach * 0.52
+  const cageW = plateW * 0.82
+  for (const side of [-1, 1] as const) {
+    const cheek = mesh(new BoxGeometry(0.003 * s, deckH * 1.05, 0.036 * s), titanium)
+    cheek.position.set(side * (cageW * 0.5), deckH * 0.12, cageZ)
+    cheek.rotation.x = -0.18
+  }
+  const bridge = mesh(new BoxGeometry(cageW + 0.005 * s, 0.004 * s, 0.022 * s), titanium)
+  bridge.position.set(0, deckH * 0.62, cageZ + 0.004 * s)
+
+  const noseBumper = mesh(new BoxGeometry(cageW + 0.006 * s, 0.005 * s, 0.008 * s), titanium)
+  noseBumper.position.set(0, -deckH * 0.3, cageZ - 0.016 * s)
+
+  // Recessed FPV camera housing + optics tilted to profile.cameraTilt.
+  const camBody = mesh(new BoxGeometry(0.019 * s, 0.019 * s, 0.018 * s), batteryMat)
+  camBody.position.set(0, deckH * 0.1, cageZ - 0.002 * s)
+  camBody.rotation.x = MathUtils.degToRad(profile.cameraTilt)
+
+  const camLens = mesh(new CylinderGeometry(0.0065 * s, 0.007 * s, 0.008 * s, 16), lensMat)
+  camLens.position.set(0, deckH * 0.1 + 0.002 * s, cageZ - 0.012 * s)
+  camLens.rotation.x = Math.PI / 2 + MathUtils.degToRad(profile.cameraTilt)
+
+  // Top-mounted LiPo battery + violet Armattan/Pascal strap.
+  const lipo = mesh(new BoxGeometry(plateW * 0.85, 0.022 * s, armReach * 0.72), batteryMat)
+  lipo.position.set(0, deckH * 0.52 + 0.012 * s, armReach * 0.16)
+
+  const strap = mesh(new BoxGeometry(plateW * 0.9, 0.024 * s, 0.012 * s), strapMat)
+  strap.position.set(0, deckH * 0.52 + 0.012 * s, armReach * 0.16)
+
+  // Action-cam block forward of LiPo on 5" freestyle rigs.
+  if (profile.propRadius > 0.05) {
+    const actionCam = mesh(new BoxGeometry(0.036 * s, 0.028 * s, 0.024 * s), lensMat)
+    actionCam.position.set(0, deckH * 0.62 + 0.016 * s, -armReach * 0.28)
+    actionCam.rotation.x = MathUtils.degToRad(profile.cameraTilt * 0.85)
+  }
+
+  // Rear stubby VTX antenna.
+  const antenna = mesh(new CylinderGeometry(0.003 * s, 0.002 * s, 0.038 * s, 12), batteryMat)
+  antenna.position.set(0, deckH * 0.65 + 0.014 * s, armReach * 0.72)
+  antenna.rotation.x = -0.45
+
+  // Swept carbon arms reaching exact motor positions, titanium motor bells & prop discs.
+  const props: Mesh[] = []
+  for (const m of profile.motors) {
+    const rootX = Math.sign(m.x) * (plateW * 0.28)
+    const rootZ = Math.sign(m.z) * (plateLen * 0.22)
+    const dx = m.x - rootX
+    const dz = m.z - rootZ
+    const armLen = Math.hypot(dx, dz)
+
+    const armMesh = mesh(new BoxGeometry(disc * 0.18, 0.005 * s, armLen + 0.01 * s), carbon)
+    armMesh.position.set((rootX + m.x) / 2, -deckH * 0.34, (rootZ + m.z) / 2)
+    armMesh.rotation.y = Math.atan2(dx, dz)
+
+    const bell = mesh(new CylinderGeometry(disc * 0.2, disc * 0.2, 0.014 * s, 16), titanium)
+    bell.position.set(m.x, -deckH * 0.15, m.z)
+
+    const nut = mesh(new CylinderGeometry(disc * 0.06, disc * 0.06, 0.008 * s, 10), carbon)
+    nut.position.set(m.x, -deckH * 0.15 + 0.01 * s, m.z)
+
+    const prop = mesh(new CircleGeometry(profile.propRadius, 24), propMat)
+    prop.rotation.x = -Math.PI / 2
+    prop.position.set(m.x, -deckH * 0.15 + 0.008 * s, m.z)
+    props.push(prop)
+  }
+
+  return {
+    group,
+    fallbackRoot: null,
+    getRotors: () => props,
+    getBlurDiscs: () => props,
+    getGimbal: () => null,
+    dispose: () => {
+      for (const g of geometries) g.dispose()
+      carbon.dispose()
+      titanium.dispose()
+      strapMat.dispose()
+      batteryMat.dispose()
+      lensMat.dispose()
+      propMat.dispose()
+    },
+  }
+}
+
+/**
  * Build a third-person model from the airframe's own numbers — motor
  * positions, duct / prop radius, camera uptilt — so a whoop, a cinewhoop and
  * a five-inch each look like themselves without any asset: ducted frames get
@@ -367,7 +516,12 @@ export function DroneModel({
   // From the store, not the sim: the sim's profile is mutable and would not re-render.
   const profile = useFpv((s) => activeProfile(s))
   const model = useMemo(
-    () => (profile.style === 'cinematic' ? buildCinematicHandle(profile) : buildFpvModel(profile)),
+    () =>
+      profile.style === 'cinematic'
+        ? buildCinematicHandle(profile)
+        : profile.style === 'armattan'
+          ? buildArmattanModel(profile)
+          : buildFpvModel(profile),
     [profile],
   )
   useEffect(() => () => model.dispose(), [model])

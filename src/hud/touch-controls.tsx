@@ -7,7 +7,7 @@ import { useFullscreen } from './fullscreen'
 import { useAnimationFrame } from './use-animation-frame'
 
 const FONT = 'Inter, "SF Pro Display", system-ui, -apple-system, "Segoe UI", sans-serif'
-const ACCENT = '#6ef2d4'
+const ACCENT = '#8b5cf6'
 const SKY = '#67d5ff'
 const AMBER = '#ffc857'
 const ORANGE = '#ff8a3d'
@@ -91,16 +91,16 @@ const pillStyle: CSSProperties = {
   height: 30,
   padding: '0 10px',
   borderRadius: 999,
-  border: '1px solid rgba(255,255,255,0.18)',
-  background: 'rgba(14,16,20,0.56)',
-  color: '#ffffff',
+  border: '1px solid rgba(255,255,255,0.12)',
+  background: 'rgba(13,13,15,0.78)',
+  color: '#e4e4e7',
   fontFamily: FONT,
   fontSize: 11,
   fontWeight: 600,
   letterSpacing: '0.08em',
   backdropFilter: 'blur(12px) saturate(140%)',
   WebkitBackdropFilter: 'blur(12px) saturate(140%)',
-  boxShadow: '0 4px 16px rgba(0,0,0,0.28)',
+  boxShadow: '0 4px 16px rgba(0,0,0,0.34)',
   cursor: 'pointer',
   whiteSpace: 'nowrap',
 }
@@ -116,9 +116,9 @@ const deckBtnStyle: CSSProperties = {
   height: 28,
   padding: '0 9px',
   borderRadius: 8,
-  border: '1px solid rgba(255,255,255,0.14)',
-  background: 'linear-gradient(180deg, rgba(44,49,58,0.92) 0%, rgba(25,29,36,0.96) 100%)',
-  color: '#eef2f6',
+  border: '1px solid rgba(255,255,255,0.10)',
+  background: 'linear-gradient(180deg, #27272a 0%, #18181b 100%)',
+  color: '#e4e4e7',
   fontFamily: FONT,
   fontSize: 10,
   fontWeight: 700,
@@ -304,19 +304,19 @@ function VirtualStick({
       knobRef.current.style.transform = transform
       if (isFpv) {
         knobRef.current.style.boxShadow = active
-          ? '0 0 0 2px rgba(110,242,212,0.9), 0 6px 16px rgba(0,0,0,0.65), inset 0 1px 2px rgba(255,255,255,0.45)'
-          : '0 0 0 1.5px rgba(210,220,235,0.42), 0 5px 14px rgba(0,0,0,0.58), inset 0 1px 2px rgba(255,255,255,0.35)'
+          ? '0 0 0 2px rgba(139,92,246,0.92), 0 6px 16px rgba(0,0,0,0.65), inset 0 1px 2px rgba(255,255,255,0.45)'
+          : '0 0 0 1.5px rgba(228,228,231,0.38), 0 5px 14px rgba(0,0,0,0.58), inset 0 1px 2px rgba(255,255,255,0.35)'
       } else {
         knobRef.current.style.boxShadow = active
-          ? '0 0 0 2px rgba(110,242,212,0.88), 0 0 16px rgba(110,242,212,0.28), 0 5px 14px rgba(0,0,0,0.55)'
-          : '0 0 0 1.5px rgba(220,230,242,0.32), 0 4px 12px rgba(0,0,0,0.48)'
+          ? '0 0 0 2px rgba(139,92,246,0.9), 0 0 16px rgba(139,92,246,0.3), 0 5px 14px rgba(0,0,0,0.55)'
+          : '0 0 0 1.5px rgba(228,228,231,0.3), 0 4px 12px rgba(0,0,0,0.48)'
       }
     }
 
     if (haloRef.current) {
       haloRef.current.style.transform = transform
       haloRef.current.style.borderColor =
-        fingerCount >= 2 ? AMBER : active ? 'rgba(110,242,212,0.92)' : 'rgba(110,242,212,0.42)'
+        fingerCount >= 2 ? AMBER : active ? 'rgba(139,92,246,0.92)' : 'rgba(139,92,246,0.45)'
       haloRef.current.style.opacity = active ? '1' : '0.68'
     }
 
@@ -330,11 +330,11 @@ function VirtualStick({
     if (padRef.current) {
       padRef.current.style.borderColor = active
         ? isFpv
-          ? 'rgba(110,242,212,0.62)'
-          : 'rgba(110,242,212,0.58)'
+          ? 'rgba(139,92,246,0.65)'
+          : 'rgba(139,92,246,0.6)'
         : isFpv
-          ? 'rgba(255,255,255,0.16)'
-          : 'rgba(255,255,255,0.18)'
+          ? 'rgba(255,255,255,0.12)'
+          : 'rgba(255,255,255,0.14)'
     }
 
     if (pinchBadgeRef.current) {
@@ -388,14 +388,14 @@ function VirtualStick({
         userSelect: 'none',
         WebkitUserSelect: 'none',
         background: inDeck
-          ? 'linear-gradient(145deg, #2b303a 0%, #191c23 55%, #11141a 100%)'
-          : 'linear-gradient(145deg, rgba(38,43,52,0.72) 0%, rgba(18,21,27,0.78) 100%)',
-        border: '1.5px solid rgba(255,255,255,0.16)',
+          ? 'linear-gradient(145deg, #27272a 0%, #18181b 55%, #0d0d0f 100%)'
+          : 'linear-gradient(145deg, rgba(39,39,42,0.78) 0%, rgba(13,13,15,0.84) 100%)',
+        border: '1.5px solid rgba(255,255,255,0.12)',
         backdropFilter: inDeck ? undefined : 'blur(10px)',
         WebkitBackdropFilter: inDeck ? undefined : 'blur(10px)',
         boxShadow: inDeck
-          ? 'inset 0 1px 0 rgba(255,255,255,0.14), inset 0 -2px 6px rgba(0,0,0,0.6), 0 8px 22px rgba(0,0,0,0.45)'
-          : 'inset 0 1px 0 rgba(255,255,255,0.12), 0 8px 24px rgba(0,0,0,0.34)',
+          ? 'inset 0 1px 0 rgba(255,255,255,0.10), inset 0 -2px 6px rgba(0,0,0,0.6), 0 8px 22px rgba(0,0,0,0.5)'
+          : 'inset 0 1px 0 rgba(255,255,255,0.10), 0 8px 24px rgba(0,0,0,0.38)',
       }
     : {
         position: 'relative',
@@ -407,9 +407,9 @@ function VirtualStick({
         userSelect: 'none',
         WebkitUserSelect: 'none',
         background: inDeck
-          ? 'radial-gradient(circle at 50% 48%, #20252f 0%, #141820 62%, #0c0f14 100%)'
-          : 'radial-gradient(circle at 50% 50%, rgba(22,27,35,0.42) 0%, rgba(10,13,18,0.66) 100%)',
-        border: '1.5px solid rgba(255,255,255,0.18)',
+          ? 'radial-gradient(circle at 50% 48%, #27272a 0%, #18181b 62%, #0d0d0f 100%)'
+          : 'radial-gradient(circle at 50% 50%, rgba(24,24,27,0.52) 0%, rgba(13,13,15,0.76) 100%)',
+        border: '1.5px solid rgba(255,255,255,0.14)',
         backdropFilter: inDeck ? undefined : 'blur(10px)',
         WebkitBackdropFilter: inDeck ? undefined : 'blur(10px)',
         boxShadow: inDeck
@@ -442,7 +442,7 @@ function VirtualStick({
             padding: '0 8px',
             fontSize: 9,
             color: ACCENT,
-            borderColor: 'rgba(110,242,212,0.42)',
+            borderColor: 'rgba(139,92,246,0.45)',
             position: inDeck ? 'absolute' : 'relative',
             top: inDeck ? -26 : undefined,
             zIndex: 2,
@@ -478,7 +478,7 @@ function VirtualStick({
                   width: 6,
                   height: 6,
                   borderRadius: '50%',
-                  background: 'radial-gradient(circle at 35% 35%, #6d7686, #272c35 65%, #12151b 100%)',
+                  background: 'radial-gradient(circle at 35% 35%, #52525b, #27272a 65%, #18181b 100%)',
                   boxShadow: 'inset 0 0 0 1.2px rgba(0,0,0,0.55)',
                   pointerEvents: 'none',
                 }}
@@ -490,8 +490,8 @@ function VirtualStick({
                 inset: 7,
                 borderRadius: 16,
                 background: inDeck
-                  ? 'radial-gradient(circle at 50% 50%, #15181f 0%, #0b0d12 100%)'
-                  : 'radial-gradient(circle at 50% 50%, rgba(14,17,22,0.58) 0%, rgba(8,10,14,0.78) 100%)',
+                  ? 'radial-gradient(circle at 50% 50%, #18181b 0%, #0d0d0f 100%)'
+                  : 'radial-gradient(circle at 50% 50%, rgba(24,24,27,0.66) 0%, rgba(13,13,15,0.84) 100%)',
                 border: '1px solid rgba(255,255,255,0.08)',
                 boxShadow: 'inset 0 4px 16px rgba(0,0,0,0.75)',
                 pointerEvents: 'none',
@@ -546,7 +546,7 @@ function VirtualStick({
                     y1={half + Math.sin(rad) * r0}
                     x2={half + Math.cos(rad) * r1}
                     y2={half + Math.sin(rad) * r1}
-                    stroke={cardinal ? 'rgba(110,242,212,0.45)' : 'rgba(255,255,255,0.20)'}
+                    stroke={cardinal ? 'rgba(139,92,246,0.52)' : 'rgba(255,255,255,0.20)'}
                     strokeWidth={cardinal ? 1.5 : 1}
                   />
                 )
@@ -561,7 +561,7 @@ function VirtualStick({
                 stroke={ACCENT}
                 strokeWidth={2.4}
                 strokeLinecap="round"
-                style={{ opacity: 0, filter: 'drop-shadow(0 0 5px rgba(110,242,212,0.8))' }}
+                style={{ opacity: 0, filter: 'drop-shadow(0 0 5px rgba(139,92,246,0.85))' }}
               />
             </g>
           )}
@@ -579,7 +579,7 @@ function VirtualStick({
                   y1={half + Math.sin(rad) * r0}
                   x2={half + Math.cos(rad) * r1}
                   y2={half + Math.sin(rad) * r1}
-                  stroke={deg % 90 === 0 ? 'rgba(110,242,212,0.68)' : 'rgba(255,255,255,0.22)'}
+                  stroke={deg % 90 === 0 ? 'rgba(139,92,246,0.72)' : 'rgba(255,255,255,0.22)'}
                   strokeWidth={deg % 90 === 0 ? 1.6 : 1}
                 />
               )
@@ -598,8 +598,8 @@ function VirtualStick({
               marginLeft: isFpv ? -8 : -11,
               marginTop: isFpv ? -8 : -11,
               borderRadius: '50%',
-              border: `1.5px solid ${isFpv ? 'rgba(110,242,212,0.45)' : 'rgba(110,242,212,0.62)'}`,
-              boxShadow: isFpv ? 'none' : '0 0 10px rgba(110,242,212,0.32)',
+              border: `1.5px solid ${isFpv ? 'rgba(139,92,246,0.5)' : 'rgba(139,92,246,0.68)'}`,
+              boxShadow: isFpv ? 'none' : '0 0 10px rgba(139,92,246,0.35)',
               pointerEvents: 'none',
             }}
           />
@@ -616,7 +616,7 @@ function VirtualStick({
               fontSize: 8,
               fontWeight: 700,
               letterSpacing: '0.14em',
-              color: 'rgba(110,242,212,0.52)',
+              color: 'rgba(139,92,246,0.65)',
               pointerEvents: 'none',
             }}
           >
@@ -634,8 +634,8 @@ function VirtualStick({
               top: hoverTop,
               height: 2,
               borderRadius: 2,
-              background: 'rgba(110,242,212,0.65)',
-              boxShadow: '0 0 6px rgba(110,242,212,0.45)',
+              background: 'rgba(139,92,246,0.72)',
+              boxShadow: '0 0 6px rgba(139,92,246,0.5)',
               pointerEvents: 'none',
             }}
           />
@@ -707,8 +707,8 @@ function VirtualStick({
               width: haloSize,
               height: haloSize,
               borderRadius: '50%',
-              border: '1.5px solid rgba(110,242,212,0.45)',
-              boxShadow: '0 0 10px rgba(110,242,212,0.2)',
+              border: '1.5px solid rgba(139,92,246,0.48)',
+              boxShadow: '0 0 10px rgba(139,92,246,0.24)',
               pointerEvents: 'none',
               willChange: 'transform',
             }}
@@ -873,8 +873,8 @@ export function ControllerDeck({
         ? AMBER
         : sim.armed
           ? 'rgba(255,255,255,0.22)'
-          : 'rgba(110,242,212,0.58)'
-      takeoffBtnRef.current.style.color = sim.autoLanding ? AMBER : sim.armed ? '#eef2f6' : ACCENT
+          : 'rgba(139,92,246,0.60)'
+      takeoffBtnRef.current.style.color = sim.autoLanding ? AMBER : sim.armed ? '#e4e4e7' : ACCENT
     }
     if (rthBtnRef.current) {
       setText(rthBtnRef.current, sim.rthActive ? 'STOP RTH' : 'RTH')
@@ -950,8 +950,8 @@ export function ControllerDeck({
   }
 
   const chassisBackground = cinematic
-    ? 'linear-gradient(180deg, #1b2029 0%, #13171f 55%, #0e1117 100%)'
-    : 'repeating-linear-gradient(135deg, rgba(255,255,255,0.018) 0px, rgba(255,255,255,0.018) 3px, transparent 3px, transparent 7px), linear-gradient(180deg, #191c22 0%, #111318 65%, #0c0e12 100%)'
+    ? 'linear-gradient(180deg, #18181b 0%, #121215 55%, #0d0d0f 100%)'
+    : 'repeating-linear-gradient(135deg, rgba(255,255,255,0.015) 0px, rgba(255,255,255,0.015) 3px, transparent 3px, transparent 7px), linear-gradient(180deg, #18181b 0%, #121215 65%, #0d0d0f 100%)'
 
   return (
     <div
@@ -962,13 +962,13 @@ export function ControllerDeck({
         display: 'flex',
         flexDirection: 'column',
         background: chassisBackground,
-        borderTop: '2px solid rgba(255,255,255,0.12)',
-        boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.10), 0 -6px 24px rgba(0,0,0,0.65)',
+        borderTop: '2px solid rgba(255,255,255,0.10)',
+        boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.08), 0 -6px 24px rgba(0,0,0,0.65)',
         touchAction: 'none',
         userSelect: 'none',
         WebkitUserSelect: 'none',
         fontFamily: FONT,
-        color: '#eef2f6',
+        color: '#e4e4e7',
         overflow: 'hidden',
         paddingBottom: 'max(10px, env(safe-area-inset-bottom))',
         boxSizing: 'border-box',
@@ -983,7 +983,7 @@ export function ControllerDeck({
           justifyContent: 'center',
           gap: 5,
           padding: '6px 8px 5px',
-          background: 'rgba(8,10,14,0.48)',
+          background: 'rgba(13,13,15,0.72)',
           borderBottom: '1px solid rgba(255,255,255,0.08)',
           flexShrink: 0,
         }}
@@ -1000,8 +1000,8 @@ export function ControllerDeck({
                 height: 28,
                 padding: 2,
                 borderRadius: 8,
-                background: 'rgba(10,12,16,0.9)',
-                border: '1px solid rgba(255,255,255,0.14)',
+                background: '#0d0d0f',
+                border: '1px solid rgba(255,255,255,0.10)',
                 gap: 2,
               }}
             >
@@ -1020,7 +1020,7 @@ export function ControllerDeck({
                       height: 22,
                       padding: '0 8px',
                       background: active ? MODE_COLORS[m] : 'transparent',
-                      color: active ? '#0d1014' : 'rgba(255,255,255,0.6)',
+                      color: active ? (m === 'cine' ? '#fafafa' : '#0d0d0f') : 'rgba(255,255,255,0.6)',
                       fontFamily: FONT,
                       fontSize: 10,
                       fontWeight: 800,
@@ -1369,7 +1369,7 @@ export function ControllerDeck({
               height: 6,
               borderRadius: '50%',
               background: ACCENT,
-              boxShadow: '0 0 8px rgba(110,242,212,0.75)',
+              boxShadow: '0 0 8px rgba(139,92,246,0.75)',
             }}
           />
           <span

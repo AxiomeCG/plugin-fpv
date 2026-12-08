@@ -12,11 +12,10 @@
     "isolatedModules": true,
     "skipLibCheck": true,
     "verbatimModuleSyntax": true,
-    "rootDir": "src",
     "noEmit": true,
     "types": ["node", "bun"]
   },
-  "include": ["src"],
+  "include": ["src", "types"],
   // The Pascal adapter imports the editor packages; the lab type-checks it
   // against ../editor through its path aliases.
   "exclude": ["node_modules", "src/pascal"]

@@ -197,8 +197,15 @@ export function SettingsPanel({ onCalibrate }: { onCalibrate: (view: Calibration
         <label className="field wide">
           <span>Profile</span>
           <select value={profile.id} onChange={(e) => settings.setProfile(e.currentTarget.value)}>
-            <optgroup label="FPV Drones">
-              {FPV_PROFILES.map((p) => (
+            <optgroup label="Armattan (Liftoff)">
+              {FPV_PROFILES.filter((p) => p.style === 'armattan').map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="Micro & Freestyle">
+              {FPV_PROFILES.filter((p) => p.style !== 'armattan').map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.label}
                 </option>

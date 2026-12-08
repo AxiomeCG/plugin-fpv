@@ -3,7 +3,15 @@ import { boxRoomWorld, EMPTY_WORLD, floorWorld } from '../collision/simple-world
 import { groundEffectFactor } from './aero'
 import { DEG, quatFromAxisAngle, rotate, vec3 } from './math'
 import { hoverThrottle } from './motors'
-import { CINEWHOOP_3, FREESTYLE_5, PROFILES, WHOOP_65 } from './profiles'
+import {
+  ARMATTAN_CHAMELEON_TI_5,
+  ARMATTAN_MARMOTTE_5,
+  ARMATTAN_TADPOLE_3,
+  CINEWHOOP_3,
+  FREESTYLE_5,
+  PROFILES,
+  WHOOP_65,
+} from './profiles'
 import { curveRate } from './rates'
 import { FlightSim } from './sim'
 import type { DroneProfile, FlightWorld, Sticks } from './types'
@@ -303,4 +311,44 @@ test('full-throttle level-flight envelope and freestyle nose-down free fall', ()
   Object.assign(sim.state.attitude, quatFromAxisAngle(vec3(1, 0, 0), -Math.PI / 2))
   fly(sim, EMPTY_WORLD, 30, {})
   expect(-sim.state.velocity.y * 3.6).toBeGreaterThan(140)
+})
+
+test('Armattan Liftoff profiles stay CG-balanced, responsive, and within freestyle envelopes', () => {
+  for (const [profile, minKmh, maxKmh] of [
+    [ARMATTAN_MARMOTTE_5, 132, 162],
+    [ARMATTAN_CHAMELEON_TI_5, 130, 158],
+    [ARMATTAN_TADPOLE_3, 82, 115],
+  ] as const) {
+    // Geometric CG balance ensures zero static hover roll/pitch drift even for deadcat arms.
+    const sumX = profile.motors.reduce((acc, m) => acc + m.x, 0)
+    const sumZ = profile.motors.reduce((acc, m) => acc + m.z, 0)
+    const sumSpin = profile.motors.reduce((acc, m) => acc + m.spin, 0)
+    expect(Math.abs(sumX)).toBeLessThan(1e-9)
+    expect(Math.abs(sumZ)).toBeLessThan(1e-9)
+    expect(sumSpin).toBe(0)
+
+    // Hover cleanly with centred sticks.
+    const hover = airborne(profile)
+    hover.mode = 'acro'
+    fly(hover, EMPTY_WORLD, 2, { throttle: hoverThrottle(profile) })
+    expect(Math.abs(hover.state.velocity.x)).toBeLessThan(0.05)
+    expect(Math.abs(hover.state.velocity.y)).toBeLessThan(0.2)
+    expect(Math.abs(hover.state.velocity.z)).toBeLessThan(0.05)
+
+    // Level cruise envelope bisect.
+    let low = 0
+    let high = 90
+    let kmh = 0
+    for (let i = 0; i < 10; i++) {
+      const sim = airborne(profile)
+      const angle = (low + high) / 2
+      Object.assign(sim.state.attitude, quatFromAxisAngle(vec3(1, 0, 0), -angle * DEG))
+      fly(sim, EMPTY_WORLD, 8, { throttle: 1 })
+      if (sim.state.velocity.y > 0) low = angle
+      else high = angle
+      kmh = -sim.state.velocity.z * 3.6
+    }
+    expect(kmh).toBeGreaterThan(minKmh)
+    expect(kmh).toBeLessThan(maxKmh)
+  }
 })

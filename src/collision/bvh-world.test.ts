@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { BoxGeometry, Group, Mesh, MeshBasicMaterial } from 'three'
+import { BoxGeometry, BufferGeometry, Float32BufferAttribute, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial } from 'three'
 import { type Contact, FlightSim, hoverThrottle, vec3, WHOOP_65 } from '../flight'
 import { BvhWorld } from './bvh-world'
 
@@ -56,5 +56,54 @@ describe('BvhWorld', () => {
     for (let i = 0; i < 30; i++) sim.step(1 / 120, world)
     expect(sim.state.velocity.x).toBeLessThan(0)
     expect(sim.state.position.x).toBeLessThan(3)
+  })
+
+  test('skips invisible material groups, colorWrite=false, zero-opacity, drawRange overflow, and degenerate boxes', () => {
+    const out: Contact = { normal: vec3(), depth: 0 }
+
+    // 1. Multi-material mesh: group 0 (visible) at y = 0, group 1 (invisible) at x = 2.
+    const multiGeom = new BufferGeometry()
+    multiGeom.setAttribute(
+      'position',
+      new Float32BufferAttribute(
+        [
+          -1, 0, -1, 1, 0, -1, 1, 0, 1, // group 0
+          2, 0, -1, 2, 2, -1, 2, 2, 1, // group 1
+        ],
+        3,
+      ),
+    )
+    multiGeom.addGroup(0, 3, 0)
+    multiGeom.addGroup(3, 3, 1)
+    const multiMesh = new Mesh(multiGeom, [
+      new MeshBasicMaterial({ visible: true }),
+      new MeshBasicMaterial({ visible: false }),
+    ])
+
+    // 2. colorWrite = false occluder & transparent opacity = 0 helper.
+    const occluder = new Mesh(new BoxGeometry(2, 2, 2), new MeshBasicMaterial({ colorWrite: false }))
+    occluder.position.set(5, 1, 0)
+    const zeroOpacity = new Mesh(new BoxGeometry(2, 2, 2), new MeshBasicMaterial({ transparent: true, opacity: 0 }))
+    zeroOpacity.position.set(8, 1, 0)
+
+    // 3. WindowRenderer-style 0x0x0 placeholder box at origin + zero-scale InstancedMesh slot.
+    const placeholder = new Mesh(new BoxGeometry(0, 0, 0), new MeshBasicMaterial())
+    const zeroInst = new InstancedMesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial(), 1)
+    zeroInst.setMatrixAt(0, new Matrix4().makeScale(0, 0, 0))
+
+    // 4. Mesh with setDrawRange(0, 0).
+    const hiddenDrawRange = new Mesh(new BoxGeometry(2, 2, 2), new MeshBasicMaterial())
+    hiddenDrawRange.position.set(11, 1, 0)
+    hiddenDrawRange.geometry.setDrawRange(0, 0)
+
+    const filtered = BvhWorld.fromMeshes([multiMesh, occluder, zeroOpacity, placeholder, zeroInst, hiddenDrawRange])
+    expect(filtered.raycast(vec3(0, 2, 0), vec3(0, -1, 0), 5)).toBeCloseTo(2)
+    expect(filtered.raycast(vec3(1.5, 1, 0), vec3(1, 0, 0), 2)).toBe(Infinity) // invisible group skipped
+    expect(filtered.raycast(vec3(3.5, 1, 0), vec3(1, 0, 0), 3)).toBe(Infinity) // colorWrite=false skipped
+    expect(filtered.raycast(vec3(6.5, 1, 0), vec3(1, 0, 0), 3)).toBe(Infinity) // opacity=0 skipped
+    expect(filtered.raycast(vec3(9.5, 1, 0), vec3(1, 0, 0), 3)).toBe(Infinity) // drawRange=0 skipped
+    filtered.beginFrame(vec3(0, 0.05, 0), 0.5)
+    expect(filtered.contact(vec3(0, 0.05, 0), 0.04, out)).toBe(false) // 0x0x0 placeholder & zero-scale inst skipped
+    filtered.dispose()
   })
 })

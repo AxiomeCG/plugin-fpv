@@ -9,20 +9,20 @@
  *    `fpvPlugin` being installed in the project).
  */
 import type { Plugin } from '@pascal-app/core'
+import type { EditorHostPanel } from '@pascal-app/editor'
 import type { ViewerPresentationContribution } from '@pascal-app/viewer'
+import {
+  fpvHostPanel as _fpvHostPanel,
+  fpvPlugin as _fpvPlugin,
+  fpvPresentation as _fpvPresentation,
+} from '../manifest'
 
+export { FlightOverlay } from './flight-overlay'
 export { type FlightPhase, type FlightStore, useFlight } from './flight-store'
 export { FrameBooster } from './frame-booster'
 export { FPV_UI_ATTRIBUTE, IMMERSIVE_Z, PascalFlight } from './pascal-flight'
 export { buildSceneWorld, itemsSettled, SOLID_KINDS, type SceneWorld, type SolidRoot, solidRoots } from './scene-world'
 
-export const fpvPlugin: Plugin = {
-  id: 'pascal:fpv',
-  apiVersion: 1,
-}
-
-export const fpvPresentation: ViewerPresentationContribution = {
-  id: 'pascal:fpv:presentation',
-  pluginId: fpvPlugin.id,
-  component: () => import('./presentation'),
-}
+export const fpvPlugin: Plugin = _fpvPlugin
+export const fpvPresentation: ViewerPresentationContribution = _fpvPresentation
+export const fpvHostPanel: EditorHostPanel = _fpvHostPanel

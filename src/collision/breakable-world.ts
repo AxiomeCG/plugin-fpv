@@ -1,4 +1,4 @@
-import { Box3, type Mesh, Sphere, Vector3 } from 'three'
+import { Box3, type Material, type Mesh, Sphere, Vector3 } from 'three'
 import type { Contact, FlightWorld, Impact, Vec3 } from '../flight'
 import { shatterEvents } from '../fx/events'
 import { BvhWorld } from './bvh-world'
@@ -110,6 +110,13 @@ export function isGlassLike(mesh: Mesh): boolean {
   return Boolean((m.transparent && (m.opacity ?? 1) < 0.95) || (m.transmission ?? 0) > 0.2)
 }
 
+/** Is a single material slot invisible (hidden, zero color write, or zero opacity)? */
+export function isSingleMaterialInvisible(material: Material | null | undefined): boolean {
+  if (!material || material.visible === false || material.colorWrite === false) return true
+  const m = material as { transparent?: boolean; opacity?: number }
+  return Boolean(m.transparent && (m.opacity ?? 1) <= 0.01)
+}
+
 /**
  * Meshes that draw nothing: every material flagged invisible. Pascal windows
  * carry full-size interaction hitboxes like this — collide with them and an
@@ -117,8 +124,8 @@ export function isGlassLike(mesh: Mesh): boolean {
  */
 export function isMaterialInvisible(mesh: Mesh): boolean {
   const material = mesh.material
-  if (Array.isArray(material)) return material.length === 0 || material.every((m) => !m || m.visible === false)
-  return !material || material.visible === false
+  if (Array.isArray(material)) return material.length === 0 || material.every(isSingleMaterialInvisible)
+  return isSingleMaterialInvisible(material)
 }
 
 /**

@@ -15,12 +15,17 @@ import { type ShatterEvent, shatterEvents } from './events'
 
 const LIFETIME = 1.8
 const GRAVITY = 9.81
+const HIDDEN_MATRIX = new Matrix4().compose(new Vector3(0, -9999, 0), new Quaternion(), new Vector3(0, 0, 0))
 
 /**
  * Flying glass: flat triangular plates cut from the pane, launched along the
  * drone's velocity with a spread, falling under full gravity with a fast
  * tumble (glass drops, it never flutters). One instanced pool, no assets, and
  * a standard material so it renders under WebGL and the Pascal WebGPU viewer.
+ *
+ * Keeps at least one zero-scale off-screen instance active from mount so the
+ * GPU instanced shader pipeline compiles at take-off rather than stalling on
+ * the first shattered window.
  */
 export function GlassShards({ capacity = 360, perPane = 90 }: { capacity?: number; perPane?: number }) {
   const mesh = useMemo(() => {
@@ -44,7 +49,10 @@ export function GlassShards({ capacity = 360, perPane = 90 }: { capacity?: numbe
     const instanced = new InstancedMesh(geometry, material, capacity)
     instanced.instanceMatrix.setUsage(DynamicDrawUsage)
     instanced.frustumCulled = false
-    instanced.count = 0
+    // Pre-warm the instanced pipeline with one hidden zero-scale instance.
+    instanced.setMatrixAt(0, HIDDEN_MATRIX)
+    instanced.instanceMatrix.needsUpdate = true
+    instanced.count = 1
     instanced.userData.noCollide = true
     return instanced
   }, [capacity])
@@ -62,11 +70,17 @@ export function GlassShards({ capacity = 360, perPane = 90 }: { capacity?: numbe
     [capacity],
   )
 
+  const wasActive = useMemo(() => ({ value: false }), [])
+
   useEffect(() => {
     let next = 0
+    const v = new Vector3()
+    const n = new Vector3()
+    const jitter = new Vector3()
+    const rotAxis = new Vector3()
     const spawn = (e: ShatterEvent) => {
-      const v = new Vector3(e.velocity.x, e.velocity.y, e.velocity.z)
-      const n = new Vector3(e.normal.x, e.normal.y, e.normal.z)
+      v.set(e.velocity.x, e.velocity.y, e.velocity.z)
+      n.set(e.normal.x, e.normal.y, e.normal.z)
       for (let i = 0; i < perPane; i++) {
         const shard = pool[next]!
         next = (next + 1) % capacity
@@ -79,12 +93,12 @@ export function GlassShards({ capacity = 360, perPane = 90 }: { capacity?: numbe
         )
         // Mostly carried through by the drone, some blown back toward it.
         const carry = Math.random() < 0.8 ? 0.35 + Math.random() * 0.5 : -0.15
-        shard.velocity
-          .copy(v)
-          .multiplyScalar(carry)
-          .addScaledVector(n, Math.random() * -0.8)
-          .add(new Vector3(Math.random() - 0.5, Math.random() * 0.8, Math.random() - 0.5).multiplyScalar(2))
-        shard.rotation.setFromAxisAngle(new Vector3(Math.random(), Math.random(), Math.random()).normalize(), Math.random() * Math.PI)
+        jitter.set(Math.random() - 0.5, Math.random() * 0.8, Math.random() - 0.5).multiplyScalar(2)
+        shard.velocity.copy(v).multiplyScalar(carry).addScaledVector(n, Math.random() * -0.8).add(jitter)
+        rotAxis.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5)
+        if (rotAxis.lengthSq() < 1e-6) rotAxis.set(0, 1, 0)
+        else rotAxis.normalize()
+        shard.rotation.setFromAxisAngle(rotAxis, Math.random() * Math.PI)
         shard.spin.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(30)
       }
     }
@@ -116,8 +130,16 @@ export function GlassShards({ capacity = 360, perPane = 90 }: { capacity?: numbe
       m.compose(shard.position, shard.rotation, scale.setScalar(shard.size * fade))
       mesh.setMatrixAt(count++, m)
     }
-    mesh.count = count
-    mesh.instanceMatrix.needsUpdate = true
+    if (count > 0) {
+      mesh.count = count
+      mesh.instanceMatrix.needsUpdate = true
+      wasActive.value = true
+    } else if (wasActive.value) {
+      mesh.setMatrixAt(0, HIDDEN_MATRIX)
+      mesh.count = 1
+      mesh.instanceMatrix.needsUpdate = true
+      wasActive.value = false
+    }
   })
 
   return <primitive object={mesh} />

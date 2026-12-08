@@ -9,6 +9,7 @@ import {
 import { registerEditorHostPanel } from '@pascal-app/editor'
 import { builtinPlugin } from '@pascal-app/nodes'
 import { environmentHostPanel, environmentPlugin, environmentPresentation } from '@pascal-app/plugin-environment'
+import { fpvHostPanel, fpvPlugin, fpvPresentation } from '@pascal-app/plugin-fpv'
 import { treesHostPanel, treesPlugin } from '@pascal-app/plugin-trees'
 import { registerViewerPresentation } from '@pascal-app/viewer'
 
@@ -49,10 +50,12 @@ export async function loadExternalPlugins(): Promise<void> {
 }
 
 /** Plugins a lab scene installs (the viewer only mounts presentations of installed plugins). */
-export const LAB_PLUGINS = [environmentPlugin.id, treesPlugin.id]
+export const LAB_PLUGINS = [environmentPlugin.id, treesPlugin.id, fpvPlugin.id]
 
-extendPluginDiscovery(async () => [environmentPlugin, treesPlugin])
+extendPluginDiscovery(async () => [environmentPlugin, treesPlugin, fpvPlugin])
 registerEditorHostPanel(environmentHostPanel)
 registerEditorHostPanel(treesHostPanel)
+registerEditorHostPanel(fpvHostPanel)
 registerViewerPresentation(environmentPresentation)
+registerViewerPresentation(fpvPresentation)
 loadBuiltinsSync()
