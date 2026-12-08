@@ -22,6 +22,7 @@ export { type FlightPhase, type FlightStore, useFlight } from './flight-store'
 export { FrameBooster } from './frame-booster'
 export { FPV_UI_ATTRIBUTE, IMMERSIVE_Z, PascalFlight } from './pascal-flight'
 export { buildSceneWorld, itemsSettled, SOLID_KINDS, type SceneWorld, type SolidRoot, solidRoots } from './scene-world'
+export { findSceneSpawns, resolveFlightSpawn, type SpawnCandidate } from './spawn'
 
 export const fpvPlugin: Plugin = _fpvPlugin
 export const fpvPresentation: ViewerPresentationContribution = _fpvPresentation

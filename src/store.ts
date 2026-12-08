@@ -17,6 +17,7 @@ import type { ArmMode } from './runtime/session'
 
 export type MobileLayout = 'auto' | 'deck' | 'overlay'
 export type TouchGrip = 'thumb' | 'pinch'
+export type SpawnSource = 'spawn-point' | 'camera'
 
 /**
  * Pilot settings — UI state only. The flight state itself never goes through
@@ -80,6 +81,8 @@ export type FpvSettings = {
   mobileLayout: MobileLayout
   /** Touch grip style: 'thumb' ergonomic pads or 'pinch' precision outer rings. */
   touchGrip: TouchGrip
+  /** Preferred Pascal takeoff origin: a placed Spawn point node, or below the editor camera. */
+  spawnSource: SpawnSource
 }
 
 export type FpvActions = {
@@ -113,6 +116,7 @@ export type FpvActions = {
   setStickLayout(stickLayout: 'mode2' | 'mode1'): void
   setMobileLayout(mobileLayout: MobileLayout): void
   setTouchGrip(touchGrip: TouchGrip): void
+  setSpawnSource(spawnSource: SpawnSource): void
 }
 
 export const DEFAULT_SETTINGS: FpvSettings = {
@@ -145,6 +149,7 @@ export const DEFAULT_SETTINGS: FpvSettings = {
   stickLayout: 'mode2',
   mobileLayout: 'auto',
   touchGrip: 'thumb',
+  spawnSource: 'spawn-point',
 }
 
 export const useFpv = create<FpvSettings & FpvActions>()(
@@ -198,10 +203,11 @@ export const useFpv = create<FpvSettings & FpvActions>()(
       setStickLayout: (stickLayout) => set({ stickLayout }),
       setMobileLayout: (mobileLayout) => set({ mobileLayout }),
       setTouchGrip: (touchGrip) => set({ touchGrip }),
+      setSpawnSource: (spawnSource) => set({ spawnSource }),
     }),
     {
       name: 'pascal-fpv-settings',
-      version: 4,
+      version: 5,
       storage: createJSONStorage(() => localStorage),
       migrate: (persisted, version) => {
         let state = (persisted ?? {}) as Partial<FpvSettings>
@@ -213,7 +219,7 @@ export const useFpv = create<FpvSettings & FpvActions>()(
           }
           state = { ...state, calibrations }
         }
-        if (version < 4) {
+        if (version < 5) {
           state = { ...DEFAULT_SETTINGS, ...state }
         }
         return state as FpvSettings

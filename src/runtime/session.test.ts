@@ -62,6 +62,42 @@ describe('arming', () => {
     frame(s, 5)
     expect(s.sim.armed).toBe(true)
   })
+
+  test('switch mode: raising then lowering throttle arms the quad', () => {
+    plugPad()
+    const s = new FlightSession(WHOOP_65)
+    s.armMode = 'switch'
+    s.setController(0, standardGamepadCalibration('pad'))
+    pad.axes = [0, 0, 0, 0] // centered = 50% throttle
+    frame(s, 2)
+    expect(s.sim.armed).toBe(false)
+    pad.axes = [0, 1, 0, 0] // lowered to zero throttle
+    frame(s)
+    expect(s.sim.armed).toBe(true)
+  })
+
+  test('switch mode: holding KeyS throttle down arms on keyboard', () => {
+    const s = new FlightSession(WHOOP_65)
+    s.armMode = 'switch'
+    frame(s, 2)
+    expect(s.sim.armed).toBe(false)
+    s.keyboard.keyDown('KeyS')
+    frame(s)
+    expect(s.sim.armed).toBe(true)
+  })
+
+  test('auto mode: Space disarms and holds disarmed until throttle down', () => {
+    const s = new FlightSession(WHOOP_65)
+    s.armMode = 'auto'
+    frame(s)
+    expect(s.sim.armed).toBe(true)
+    expect(s.toggleArm()).toBe(false)
+    frame(s, 3)
+    expect(s.sim.armed).toBe(false)
+    s.keyboard.keyDown('KeyS')
+    frame(s)
+    expect(s.sim.armed).toBe(true)
+  })
 })
 
 describe('radio + keyboard', () => {

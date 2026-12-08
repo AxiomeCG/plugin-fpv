@@ -59,6 +59,7 @@ export {
   type FpvActions,
   type FpvSettings,
   type MobileLayout,
+  type SpawnSource,
   type TouchGrip,
   useFpv,
 } from './store'

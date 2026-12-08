@@ -1,17 +1,29 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useScene } from '@pascal-app/core'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import {
+  applyThrottleCurve,
   ARMATTAN_PROFILES,
   CINEMATIC_PROFILES,
   type CinematicMode,
   type DroneProfile,
   FPV_PROFILES,
-  RATE_PRESETS,
+  hoverThrottle,
+  type ThrottleCurve,
 } from '../flight'
-import { listGamepads } from '../input'
-import { activeFov, activeProfile, activeRates, activeTilt, useFpv } from '../store'
+import { listGamepads, type PadInfo, standardGamepadCalibration } from '../input'
+import {
+  activeFov,
+  activeProfile,
+  activeRates,
+  activeThrottle,
+  activeTilt,
+  useFpv,
+} from '../store'
+import { CalibrationDialog, type CalibrationView } from './calibration-dialog'
 import { useFlight } from './flight-store'
+import { RatesEditor } from './rates-editor'
 
 function PlaneIcon() {
   return (
@@ -97,7 +109,7 @@ function ProfileCard({
       <span
         className={`shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[10px] ${
           selected
-            ? 'bg-[#8b5cf6]/20 text-[#c4b5fd]'
+            ? 'bg-[#8b5cf6]/20 text-[#6d28d9] dark:text-[#c4b5fd]'
             : 'bg-background/50 text-sidebar-foreground/55'
         }`}
       >
@@ -138,7 +150,7 @@ function Segmented<T extends string>({
               onClick={() => onChange(opt.value)}
               className={`rounded-lg px-2 py-1.5 text-[11px] font-medium transition-colors ${
                 active
-                  ? 'bg-background text-foreground shadow-xs ring-1 ring-white/10'
+                  ? 'bg-background text-foreground shadow-xs ring-1 ring-border'
                   : 'text-sidebar-foreground/65 hover:text-sidebar-foreground'
               }`}
             >
@@ -179,7 +191,7 @@ function ToggleRow({
         className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors ${
           checked
             ? 'border-[#8b5cf6] bg-[#8b5cf6]'
-            : 'border-white/15 bg-background/70'
+            : 'border-sidebar-border bg-background/70'
         }`}
       >
         <span
@@ -195,6 +207,7 @@ function ToggleRow({
 function RangeRow({
   label,
   value,
+  display,
   min,
   max,
   step = 1,
@@ -203,6 +216,7 @@ function RangeRow({
 }: {
   label: string
   value: number
+  display?: string
   min: number
   max: number
   step?: number
@@ -214,7 +228,7 @@ function RangeRow({
       <div className="flex items-center justify-between text-xs">
         <span className="font-medium text-sidebar-foreground/85">{label}</span>
         <span className="font-mono text-[11px] text-sidebar-foreground/75 tabular-nums">
-          {value}
+          {display ?? value}
           {unit}
         </span>
       </div>
@@ -231,9 +245,33 @@ function RangeRow({
   )
 }
 
+function ThrottleCurvePreview({ curve, hover }: { curve: ThrottleCurve; hover: number }) {
+  const points = Array.from({ length: 33 }, (_, i) => {
+    const s = i / 32
+    return `${(s * 100).toFixed(1)},${(44 - applyThrottleCurve(s, curve) * 40).toFixed(1)}`
+  }).join(' ')
+  const hoverY = 44 - hover * 40
+
+  return (
+    <svg className="h-12 w-full rounded-lg border border-sidebar-border/60 bg-background/40 p-1" viewBox="0 0 100 46" preserveAspectRatio="none" role="img" aria-label="Throttle curve preview">
+      <line x1="0" y1="44" x2="100" y2="4" stroke="currentColor" strokeOpacity="0.14" strokeWidth="0.8" />
+      <line x1="0" y1={hoverY} x2="100" y2={hoverY} stroke="#10b981" strokeDasharray="2 2" strokeOpacity="0.7" strokeWidth="0.9" />
+      <polyline points={points} fill="none" stroke="#8b5cf6" strokeWidth="1.8" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+function countSceneSpawns(): number {
+  let n = 0
+  for (const node of Object.values(useScene.getState().nodes)) {
+    if ((node as { type?: string })?.type === 'spawn') n++
+  }
+  return n
+}
+
 /**
  * Native Pascal left-rail editor panel for launching and tuning drone flights
- * using Figma Zinc Obsidian tokens.
+ * using Figma Zinc Obsidian / Pascal tokens.
  */
 export default function FpvPanel() {
   const phase = useFlight((s) => s.phase)
@@ -242,21 +280,33 @@ export default function FpvPanel() {
   const land = useFlight((s) => s.land)
   const setError = useFlight((s) => s.setError)
 
+  const spawnCount = useSyncExternalStore(
+    useScene.subscribe,
+    countSceneSpawns,
+    countSceneSpawns,
+  )
+
   const state = useFpv()
   const profile = activeProfile(state)
+  const currentRates = activeRates(state)
+  const hasRatesOverride = Object.hasOwn(state.rates, profile.id)
+  const throttle = activeThrottle(state)
+  const hasThrottleOverride = Object.hasOwn(state.throttle, profile.id)
+  const hover = hoverThrottle(profile)
   const tilt = activeTilt(state)
   const fov = activeFov(state)
-  const currentRates = activeRates(state)
 
-  const [padsCount, setPadsCount] = useState(0)
+  const [pads, setPads] = useState<PadInfo[]>([])
+  const [throttleOpen, setThrottleOpen] = useState(false)
   const [touchOpen, setTouchOpen] = useState(false)
+  const [calibrating, setCalibrating] = useState<CalibrationView | null>(null)
 
   useEffect(() => {
-    const sync = () => setPadsCount(listGamepads().length)
+    const sync = () => setPads(listGamepads())
     sync()
     window.addEventListener('gamepadconnected', sync)
     window.addEventListener('gamepaddisconnected', sync)
-    const id = window.setInterval(sync, 1500)
+    const id = window.setInterval(sync, 1000)
     return () => {
       window.removeEventListener('gamepadconnected', sync)
       window.removeEventListener('gamepaddisconnected', sync)
@@ -264,15 +314,22 @@ export default function FpvPanel() {
     }
   }, [])
 
-  const matchedRatePreset =
-    RATE_PRESETS.find((p) => JSON.stringify(p.rates) === JSON.stringify(currentRates))?.id ?? 'custom'
+  const selectedPad = pads.find((p) => p.index === state.padIndex) ?? null
+  const calibrated = selectedPad ? Boolean(state.calibrations[selectedPad.id]) : false
+  const isFlying = phase === 'flying'
+  const ctaLabel = isFlying
+    ? 'Land Drone (Esc)'
+    : spawnCount > 0 && state.spawnSource === 'spawn-point'
+      ? 'Fly from Spawn'
+      : 'Fly from here'
 
   const otherFpvProfiles = FPV_PROFILES.filter((p) => p.style !== 'armattan')
-  const isFlying = phase === 'flying'
+  const patchThrottle = (patch: Partial<ThrottleCurve>) =>
+    state.setThrottle(profile.id, { ...throttle, ...patch })
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto p-3.5 text-sidebar-foreground select-none">
-      {/* Header + Launch CTA */}
+      {/* Header + Launch CTA + Spawn Point */}
       <div className="flex flex-col gap-2.5">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -283,7 +340,7 @@ export default function FpvPanel() {
             />
           </div>
           <span className="rounded-md border border-sidebar-border/80 bg-sidebar-accent/50 px-1.5 py-0.5 font-mono text-[10px] text-sidebar-foreground/65">
-            {padsCount > 0 ? `${padsCount} Radio OK` : 'Keyboard / Touch'}
+            {selectedPad ? (calibrated ? 'Radio OK' : 'Calibrate') : 'Keyboard / Touch'}
           </span>
         </div>
 
@@ -292,24 +349,40 @@ export default function FpvPanel() {
           onClick={() => (isFlying ? land() : takeOff())}
           className={`flex w-full items-center justify-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-semibold transition-colors ${
             isFlying
-              ? 'border border-red-500/40 bg-red-500/15 text-red-200 hover:bg-red-500/25'
+              ? 'border border-red-500/40 bg-red-500/15 text-red-700 hover:bg-red-500/25 dark:text-red-200'
               : 'bg-primary text-primary-foreground shadow-sm hover:bg-primary/90'
           }`}
         >
           {isFlying ? <StopIcon /> : <PlaneIcon />}
-          <span>{isFlying ? 'Land Drone (Esc)' : 'Fly from here'}</span>
+          <span>{ctaLabel}</span>
         </button>
+
+        {spawnCount > 0 ? (
+          <Segmented
+            label="Take-off Point"
+            value={state.spawnSource}
+            options={[
+              { value: 'spawn-point', label: 'Spawn point' },
+              { value: 'camera', label: 'Camera' },
+            ]}
+            onChange={state.setSpawnSource}
+          />
+        ) : (
+          <p className="px-0.5 text-[11px] text-sidebar-foreground/55">
+            Tip: place a Spawn point (Build → Spawn point) for a fixed takeoff pad.
+          </p>
+        )}
 
         {error && (
           <div
             role="alert"
-            className="flex items-start justify-between gap-2 rounded-xl border border-red-500/40 bg-red-500/10 p-2.5 text-[11px] text-red-200"
+            className="flex items-start justify-between gap-2 rounded-xl border border-red-500/40 bg-red-500/10 p-2.5 text-[11px] text-red-700 dark:text-red-200"
           >
             <span className="leading-snug">{error}</span>
             <button
               type="button"
               onClick={() => setError(null)}
-              className="shrink-0 rounded px-1 text-red-200/80 hover:bg-red-500/20"
+              className="shrink-0 rounded px-1 hover:bg-red-500/20"
               aria-label="Dismiss error"
             >
               ✕
@@ -357,6 +430,81 @@ export default function FpvPanel() {
         </div>
       </div>
 
+      {/* Controller & Radio */}
+      <div className="flex flex-col gap-2">
+        <SectionHeading title="Controller & Radio" />
+        <div className="flex flex-col gap-2 rounded-xl border border-sidebar-border/70 bg-sidebar-accent/30 p-3">
+          <label className="flex flex-col gap-1.5">
+            <span className="text-[11px] font-medium text-sidebar-foreground/75">Input Device</span>
+            <select
+              aria-label="Controller Input Device"
+              value={state.padIndex ?? ''}
+              onChange={(e) => state.setPadIndex(e.currentTarget.value === '' ? null : Number(e.currentTarget.value))}
+              className="w-full rounded-lg border border-sidebar-border bg-background px-2.5 py-1.5 text-xs text-foreground outline-none focus:border-[#8b5cf6]"
+            >
+              <option value="">Keyboard / Touch</option>
+              {pads.map((p) => (
+                <option key={p.index} value={p.index}>
+                  {p.id}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {pads.length === 0 && (
+            <p className="text-[11px] leading-snug text-sidebar-foreground/55">
+              Plug in your radio (USB joystick mode) or gamepad and move a stick to detect it.
+            </p>
+          )}
+
+          {selectedPad && (
+            <div className="flex flex-col gap-2 pt-0.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className={calibrated ? 'font-medium text-emerald-600 dark:text-emerald-400' : 'font-medium text-amber-600 dark:text-amber-400'}>
+                  {calibrated ? 'Calibrated' : 'Needs calibration'}
+                </span>
+                {calibrated && (
+                  <button
+                    type="button"
+                    onClick={() => state.forgetCalibration(selectedPad.id)}
+                    className="text-[10px] text-sidebar-foreground/60 hover:text-foreground"
+                  >
+                    Forget
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setCalibrating('wizard')}
+                  className="rounded-lg border border-sidebar-border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-sidebar-accent"
+                >
+                  {calibrated ? 'Recalibrate' : 'Calibrate'}
+                </button>
+                {calibrated && (
+                  <button
+                    type="button"
+                    onClick={() => setCalibrating('finetune')}
+                    className="rounded-lg border border-sidebar-border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-sidebar-accent"
+                  >
+                    Fine-tune
+                  </button>
+                )}
+                {!calibrated && selectedPad.mapping === 'standard' && (
+                  <button
+                    type="button"
+                    onClick={() => state.saveCalibration(standardGamepadCalibration(selectedPad.id))}
+                    className="rounded-lg border border-[#8b5cf6]/40 bg-[#8b5cf6]/10 px-2.5 py-1 text-[11px] font-medium text-[#6d28d9] hover:bg-[#8b5cf6]/20 dark:text-[#c4b5fd]"
+                  >
+                    Gamepad Preset
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
       {/* Flight Tuning */}
       <div className="flex flex-col gap-2.5">
         <SectionHeading title="Flight Tuning" />
@@ -372,29 +520,106 @@ export default function FpvPanel() {
               onChange={(m) => state.setMode(m)}
             />
 
-            <label className="flex flex-col gap-1.5 rounded-xl border border-sidebar-border/70 bg-sidebar-accent/30 px-3 py-2">
-              <span className="text-[11px] font-medium text-sidebar-foreground/75">Rates Preset</span>
-              <select
-                value={matchedRatePreset}
-                onChange={(e) => {
-                  const chosen = RATE_PRESETS.find((r) => r.id === e.currentTarget.value)
-                  state.setRates(profile.id, chosen ? chosen.rates : null)
-                }}
-                className="w-full rounded-lg border border-sidebar-border bg-background px-2.5 py-1.5 text-xs text-foreground outline-none focus:border-[#8b5cf6]"
+            <Segmented
+              label="Arming"
+              value={state.armMode}
+              options={[
+                { value: 'auto', label: 'Throttle down' },
+                { value: 'switch', label: 'Switch / Space' },
+              ]}
+              onChange={state.setArmMode}
+            />
+
+            <RatesEditor
+              profileId={profile.id}
+              defaultRates={profile.rates}
+              rates={currentRates}
+              hasOverride={hasRatesOverride}
+              onChange={(next) => state.setRates(profile.id, next)}
+            />
+
+            {/* Collapsible Throttle Curve + Battery Sag */}
+            <div className="rounded-xl border border-sidebar-border/80 bg-sidebar-accent/25">
+              <button
+                type="button"
+                onClick={() => setThrottleOpen((o) => !o)}
+                aria-expanded={throttleOpen}
+                className="flex w-full items-center justify-between px-3 py-2 text-xs font-medium text-sidebar-foreground/90"
               >
-                {matchedRatePreset === 'custom' && <option value="custom">Airframe Default</option>}
-                {RATE_PRESETS.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+                <span className="flex items-center gap-2">
+                  <span>Throttle Curve</span>
+                  <span className="font-mono text-[10px] text-sidebar-foreground/55 tabular-nums">
+                    {Math.round(throttle.mid * 100)}% mid · {Math.round(throttle.limit * 100)}% cap
+                  </span>
+                </span>
+                <ChevronIcon open={throttleOpen} />
+              </button>
+              {throttleOpen && (
+                <div className="flex flex-col gap-2 border-t border-sidebar-border/60 p-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] text-sidebar-foreground/65">
+                      Hover at {Math.round(hover * 100)}% throttle
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => patchThrottle({ mid: Math.round(hover * 100) / 100 })}
+                        className="rounded px-1.5 py-0.5 text-[10px] font-medium text-emerald-600 hover:bg-sidebar-accent dark:text-emerald-400"
+                      >
+                        Match hover
+                      </button>
+                      {hasThrottleOverride && (
+                        <button
+                          type="button"
+                          onClick={() => state.setThrottle(profile.id, null)}
+                          className="rounded px-1.5 py-0.5 text-[10px] font-medium text-[#6d28d9] hover:bg-sidebar-accent dark:text-[#c4b5fd]"
+                        >
+                          Reset
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <ThrottleCurvePreview curve={throttle} hover={hover} />
+                  <RangeRow
+                    label="Mid"
+                    value={Math.round(throttle.mid * 100)}
+                    min={20}
+                    max={80}
+                    unit="%"
+                    onChange={(v) => patchThrottle({ mid: v / 100 })}
+                  />
+                  <RangeRow
+                    label="Expo"
+                    value={Math.round(throttle.expo * 100)}
+                    display={(throttle.expo).toFixed(2)}
+                    min={0}
+                    max={100}
+                    step={5}
+                    onChange={(v) => patchThrottle({ expo: v / 100 })}
+                  />
+                  <RangeRow
+                    label="Limit"
+                    value={Math.round(throttle.limit * 100)}
+                    min={30}
+                    max={100}
+                    step={5}
+                    unit="%"
+                    onChange={(v) => patchThrottle({ limit: v / 100 })}
+                  />
+                  <ToggleRow
+                    label="Battery Voltage Sag"
+                    hint="Thrust drops under load as cell V falls"
+                    checked={state.batterySag}
+                    onChange={state.setBatterySag}
+                  />
+                </div>
+              )}
+            </div>
 
             <RangeRow
               label="Camera Tilt"
               value={Math.round(tilt)}
-              min={5}
+              min={0}
               max={55}
               unit="°"
               onChange={(v) => state.setCameraTilt(v)}
@@ -404,7 +629,7 @@ export default function FpvPanel() {
               label="Field of View"
               value={Math.round(fov)}
               min={70}
-              max={140}
+              max={150}
               unit="°"
               onChange={(v) => state.setFov(v)}
             />
@@ -430,6 +655,21 @@ export default function FpvPanel() {
               ]}
               onChange={(g) => state.setGimbalMode(g)}
             />
+            <Segmented
+              label="Digital Zoom"
+              value={String(state.cameraZoom) as '1' | '2' | '3'}
+              options={[
+                { value: '1', label: '1×' },
+                { value: '2', label: '2×' },
+                { value: '3', label: '3×' },
+              ]}
+              onChange={(z) => state.setCameraZoom(Number(z) as 1 | 2 | 3)}
+            />
+            <ToggleRow
+              label="True Vertical (9:16)"
+              checked={state.gimbalVertical}
+              onChange={state.setGimbalVertical}
+            />
             <ToggleRow
               label="Obstacle Sensing (APAS)"
               hint="Automatically brakes near walls & trees"
@@ -440,6 +680,11 @@ export default function FpvPanel() {
               label="Composition Grid"
               checked={state.compositionGrid}
               onChange={state.setCompositionGrid}
+            />
+            <ToggleRow
+              label="Battery Drain & Sag"
+              checked={state.batterySag}
+              onChange={state.setBatterySag}
             />
           </>
         )}
@@ -457,12 +702,41 @@ export default function FpvPanel() {
           ]}
           onChange={(v) => state.setView(v)}
         />
+        {profile.category === 'fpv' && (
+          <>
+            <RangeRow
+              label="Fisheye Lens"
+              value={Math.round(state.fisheye * 100)}
+              display={state.fisheye === 0 ? 'off' : state.fisheye.toFixed(2)}
+              min={0}
+              max={100}
+              step={5}
+              onChange={(v) => state.setFisheye(v / 100)}
+            />
+            <ToggleRow
+              label="Speed Blur"
+              checked={state.motionBlur}
+              onChange={state.setMotionBlur}
+            />
+          </>
+        )}
         <ToggleRow
           label="Breakable Glass"
           hint="Fast impacts shatter windows"
           checked={state.breakableGlass}
           onChange={state.setBreakableGlass}
         />
+        {state.breakableGlass && (
+          <RangeRow
+            label="Glass Break Speed"
+            value={state.glassBreakKmh}
+            min={3}
+            max={60}
+            step={1}
+            unit=" km/h"
+            onChange={state.setGlassBreakKmh}
+          />
+        )}
         <ToggleRow
           label="Invincible"
           hint="Bounce instead of disarming on hard hits"
@@ -554,12 +828,20 @@ export default function FpvPanel() {
           <span><strong className="font-mono text-sidebar-foreground">↑ / ↓</strong> Pitch</span>
           <span><strong className="font-mono text-sidebar-foreground">A / D</strong> Yaw</span>
           <span><strong className="font-mono text-sidebar-foreground">← / →</strong> Roll</span>
-          <span><strong className="font-mono text-sidebar-foreground">Space</strong> Arm</span>
+          <span><strong className="font-mono text-sidebar-foreground">Space / S</strong> Arm</span>
           <span><strong className="font-mono text-sidebar-foreground">V / R</strong> View / Reset</span>
           <span><strong className="font-mono text-sidebar-foreground">M</strong> Mode</span>
           <span><strong className="font-mono text-sidebar-foreground">Esc</strong> Land</span>
         </div>
       </div>
+
+      {calibrating && state.padIndex !== null && (
+        <CalibrationDialog
+          padIndex={state.padIndex}
+          view={calibrating}
+          onClose={() => setCalibrating(null)}
+        />
+      )}
     </div>
   )
 }

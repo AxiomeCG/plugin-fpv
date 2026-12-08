@@ -279,7 +279,7 @@ export function FpvHud({
         : !sim.armed
           ? session.armMode === 'auto'
             ? 'Throttle down to arm'
-            : 'Disarmed — arm switch or Space'
+            : 'Disarmed — throttle down, arm switch, or Space'
           : sim.batterySag && cell < LAND_CELL
             ? 'Battery low — land now'
             : ''

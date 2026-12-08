@@ -20,6 +20,7 @@ export class KeyboardSticks {
   /** Throttle change per second while W / S is held. */
   springThrottle = false
   get gimbalRate(): number { return Number(this.down.has('KeyQ')) - Number(this.down.has('KeyZ')) }
+  get throttleDown(): boolean { return this.down.has('KeyS') }
   throttleRate = 0.6
 
   keyDown(code: string): void {

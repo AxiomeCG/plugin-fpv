@@ -43,6 +43,7 @@ declare module '@pascal-app/core' {
       dirtyNodes?: Set<AnyNodeId>
       markDirty: (id: AnyNodeId) => void
     }
+    subscribe: (listener: () => void) => () => void
   }
   export const useInteractive: {
     (): unknown
@@ -102,17 +103,51 @@ declare module '@pascal-app/viewer' {
   export const useViewer: {
     (): unknown
     getState: () => {
+      selection: {
+        buildingId: string | null
+        levelId: string | null
+        zoneId: string | null
+        selectedIds: string[]
+      }
+      setSelection: (selection: {
+        buildingId?: string | null
+        levelId?: string | null
+        zoneId?: string | null
+        selectedIds?: string[]
+      }) => void
+      setHoveredId: (id: string | null) => void
       cameraMode: string
       setCameraMode: (mode: string) => void
       levelMode: string
       setLevelMode: (mode: string) => void
       wallMode: string
       setWallMode: (mode: string) => void
-      setSelection: (selection: { selectedIds: string[] }) => void
+      showZones: boolean
+      setShowZones: (show: boolean) => void
+      showGrid: boolean
+      setShowGrid: (show: boolean) => void
+      showGuides: boolean
+      setShowGuides: (show: boolean) => void
+      showMeasurements: boolean
+      setShowMeasurements: (show: boolean) => void
+      walkthroughMode: boolean
+      setWalkthroughMode: (mode: boolean) => void
     }
+    setState: (partial: Record<string, unknown>) => void
+    subscribe: (listener: (state: unknown) => void) => () => void
   }
   export function isIsolationActive(): boolean
   export function clearIsolation(): void
+}
+
+declare module 'react-dom' {
+  import type { Key, ReactNode, ReactPortal } from 'react'
+
+  export function createPortal(
+    children: ReactNode,
+    container: Element | DocumentFragment,
+    key?: Key | null,
+  ): ReactPortal
 }
 
 declare module 'react-dom/client' {

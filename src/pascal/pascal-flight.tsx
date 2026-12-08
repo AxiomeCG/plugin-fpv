@@ -1,4 +1,4 @@
-import { useScene } from '@pascal-app/core'
+import { sceneRegistry, useScene } from '@pascal-app/core'
 import { useEditor } from '@pascal-app/editor'
 import { clearIsolation, isIsolationActive, useViewer } from '@pascal-app/viewer'
 import { useFrame, useThree } from '@react-three/fiber'
@@ -17,6 +17,7 @@ import { activeProfile, glassBreakSpeed, useFpv } from '../store'
 import { useFlight } from './flight-store'
 import { FrameBooster } from './frame-booster'
 import { buildSceneWorld, itemsSettled, type SceneWorld, solidRoots } from './scene-world'
+import { findSceneSpawns, resolveFlightSpawn } from './spawn'
 
 /** Elements marked with this attribute keep pointer input during a flight (the host's Exit button). */
 export const FPV_UI_ATTRIBUTE = 'data-fpv-ui'
@@ -62,11 +63,22 @@ export function PascalFlight({
 /** Record-and-undo list for every host setting a flight changes. */
 type Restore = Array<() => void>
 
+/** Viewer store fields added in newer Pascal releases (optional across host versions). */
+type ViewerPreviewExtras = {
+  hideLevelsAboveSelection?: boolean
+  showCeilingTops?: boolean
+  setShowCeilingTops?: (show: boolean) => void
+  walkthroughMovement?: 'walk' | 'drone'
+  setWalkthroughMovement?: (mode: 'walk' | 'drone') => void
+}
+
 /**
- * Put the editor in the state a pilot's-eye view needs, remembering how to
- * undo it: 3D perspective, all levels stacked in place, walls full height
- * (collide with what you see), nothing selected (no gizmos in the view).
- * Everything goes through the host's typed store actions.
+ * Put the editor in Preview / Drone presentation for flight and restore every
+ * host state when landing:
+ *  - 3D perspective, full-height walls, stacked levels
+ *  - whole building visible regardless of the level selected while editing
+ *  - clean preview chrome (no zone pills, grid, guides, or measurements)
+ *  - viewer walkthrough drone movement (`walkthroughMode: true`, `'drone'`)
  */
 function prepareHost(restore: Restore): void {
   const editor = useEditor.getState()
@@ -76,12 +88,13 @@ function prepareHost(restore: Restore): void {
     restore.push(() => useEditor.getState().setViewMode(previous))
   }
   const viewer = useViewer.getState()
+  const extras = viewer as unknown as ViewerPreviewExtras
   if (viewer.cameraMode !== 'perspective') {
     const previous = viewer.cameraMode
     viewer.setCameraMode('perspective')
     restore.push(() => useViewer.getState().setCameraMode(previous))
   }
-  if (viewer.levelMode === 'solo' || viewer.levelMode === 'exploded') {
+  if (viewer.levelMode !== 'stacked') {
     const previous = viewer.levelMode
     viewer.setLevelMode('stacked')
     restore.push(() => useViewer.getState().setLevelMode(previous))
@@ -94,7 +107,64 @@ function prepareHost(restore: Restore): void {
     viewer.setWallMode('up')
     restore.push(() => useViewer.getState().setWallMode(previous))
   }
-  viewer.setSelection({ selectedIds: [] })
+
+  const prevSelection = {
+    buildingId: viewer.selection.buildingId,
+    levelId: viewer.selection.levelId,
+    zoneId: viewer.selection.zoneId,
+    selectedIds: [...viewer.selection.selectedIds],
+  }
+  viewer.setSelection({ buildingId: null, levelId: null, zoneId: null, selectedIds: [] })
+  viewer.setHoveredId(null)
+  restore.push(() => useViewer.getState().setSelection(prevSelection))
+
+  if (typeof extras.hideLevelsAboveSelection === 'boolean') {
+    const prevHideAbove = extras.hideLevelsAboveSelection
+    useViewer.setState({ hideLevelsAboveSelection: false } as never)
+    const unsubHideAbove = useViewer.subscribe((s) => {
+      if ((s as unknown as ViewerPreviewExtras).hideLevelsAboveSelection) {
+        useViewer.setState({ hideLevelsAboveSelection: false } as never)
+      }
+    })
+    restore.push(() => {
+      unsubHideAbove()
+      useViewer.setState({ hideLevelsAboveSelection: prevHideAbove } as never)
+    })
+  }
+
+  if (viewer.showZones) {
+    viewer.setShowZones(false)
+    restore.push(() => useViewer.getState().setShowZones(true))
+  }
+  if (viewer.showGrid) {
+    viewer.setShowGrid(false)
+    restore.push(() => useViewer.getState().setShowGrid(true))
+  }
+  if (viewer.showGuides) {
+    viewer.setShowGuides(false)
+    restore.push(() => useViewer.getState().setShowGuides(true))
+  }
+  if (viewer.showMeasurements) {
+    viewer.setShowMeasurements(false)
+    restore.push(() => useViewer.getState().setShowMeasurements(true))
+  }
+  if (extras.setShowCeilingTops && !extras.showCeilingTops) {
+    extras.setShowCeilingTops(true)
+    restore.push(() => (useViewer.getState() as unknown as ViewerPreviewExtras).setShowCeilingTops?.(false))
+  }
+
+  const prevWalkthrough = viewer.walkthroughMode
+  const prevMovement = extras.walkthroughMovement
+  if (!prevWalkthrough) viewer.setWalkthroughMode(true)
+  if (extras.setWalkthroughMovement && prevMovement !== 'drone') {
+    extras.setWalkthroughMovement('drone')
+  }
+  restore.push(() => {
+    const v = useViewer.getState()
+    const ex = v as unknown as ViewerPreviewExtras
+    if (prevMovement !== undefined) ex.setWalkthroughMovement?.(prevMovement)
+    v.setWalkthroughMode(prevWalkthrough)
+  })
 }
 
 /**
@@ -174,13 +244,15 @@ function ActiveFlight({ modelBaseUrl }: { modelBaseUrl?: string }) {
     const restore: Restore = []
     const { gl } = get()
     const startCamera = get().camera as PerspectiveCamera
-    prepareHost(restore)
+    const startControls = get().controls as { getTarget?: (out: Vector3) => Vector3 } | null
+    const savedTarget = startControls?.getTarget?.(new Vector3()) ?? startCamera.position.clone()
     const saved = {
       position: startCamera.position.clone(),
       quaternion: startCamera.quaternion.clone(),
       fov: startCamera.fov,
       near: startCamera.near,
     }
+    prepareHost(restore)
     restore.push(() => {
       const camera = get().camera as PerspectiveCamera
       camera.position.copy(saved.position)
@@ -192,8 +264,8 @@ function ActiveFlight({ modelBaseUrl }: { modelBaseUrl?: string }) {
     starvePointer(restore)
     immerse(gl.domElement, restore)
 
-    // Let the host re-render in the modes set above (full-height walls,
-    // stacked levels) and finish loading item models before baking its
+    // Let the host re-render in Preview / whole-building mode (all levels
+    // stacked, full-height walls) and finish loading item models before baking
     // geometry into the flight world — at most ~5 s, then fly with what is there.
     let scene: SceneWorld | null = null
     let frames = 0
@@ -202,7 +274,7 @@ function ActiveFlight({ modelBaseUrl }: { modelBaseUrl?: string }) {
       const elapsed = performance.now() - started
       const dirtySize = useScene.getState().dirtyNodes?.size ?? 0
       if (
-        ++frames < 6 ||
+        ++frames < 8 ||
         (dirtySize > 0 && elapsed < 2000) ||
         (!itemsSettled() && elapsed < 4500)
       ) {
@@ -221,15 +293,35 @@ function ActiveFlight({ modelBaseUrl }: { modelBaseUrl?: string }) {
           )
           Object.assign(window, { __fpvWorld: scene })
         }
+        // Hide visible Spawn point markers while flying so they don't obstruct takeoff;
+        // restore them when landing.
+        for (const id of sceneRegistry.byType.spawn ?? []) {
+          const obj = sceneRegistry.nodes.get(id)
+          if (obj && obj.visible) {
+            obj.visible = false
+            restore.push(() => {
+              obj.visible = true
+            })
+          }
+        }
         const camera = get().camera as PerspectiveCamera
-        const controls = get().controls as { getTarget?: (out: Vector3) => Vector3 } | null
-        const target = controls?.getTarget?.(new Vector3()) ?? saved.position.clone()
-        const ground = scene.clearGroundNear(vec3(target.x, target.y, target.z))
-        const forward = new Vector3(0, 0, -1).applyQuaternion(saved.quaternion)
-        const session = new FlightSession(activeProfile(useFpv.getState()), {
-          position: vec3(ground.x, ground.y + 0.05, ground.z),
-          heading: Math.atan2(-forward.x, -forward.z),
+        const spawns = findSceneSpawns(useScene.getState().nodes as Record<string, unknown>, sceneRegistry.nodes)
+        const fpvState = useFpv.getState()
+        const { spawn, usedSpawnPoint } = resolveFlightSpawn({
+          spawns,
+          preferSpawnPoint: fpvState.spawnSource === 'spawn-point',
+          scene,
+          cameraTarget: vec3(savedTarget.x, savedTarget.y, savedTarget.z),
+          cameraQuaternion: saved.quaternion,
         })
+        if (process.env.NODE_ENV !== 'production') {
+          trace(
+            `spawn: ${usedSpawnPoint ? 'scene spawn point' : 'camera target'} at ` +
+              `(${spawn.position.x.toFixed(2)}, ${spawn.position.y.toFixed(2)}, ${spawn.position.z.toFixed(2)}) ` +
+              `hdg=${((spawn.heading * 180) / Math.PI).toFixed(0)}°`,
+          )
+        }
+        const session = new FlightSession(activeProfile(fpvState), spawn)
         // A whoop's lens is centimetres from the walls it skims.
         camera.near = 0.01
         camera.updateProjectionMatrix()

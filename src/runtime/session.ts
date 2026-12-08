@@ -75,6 +75,8 @@ export class FlightSession {
   private readonly armSwitch = new SwitchReader(null)
   private readonly modeSwitch = new SwitchReader(null)
   private armWasOn = false
+  private throttleWasUp = false
+  private manualDisarm = false
   /** Set by `reset()`; the world gets its own reset on the next frame (it is only known there). */
   private worldResetPending = false
   private readonly raw = { axes: [] as number[], buttons: [] as number[] }
@@ -100,6 +102,8 @@ export class FlightSession {
     this.modeSwitch.reset()
     // Never inherit "armed" across a controller change.
     this.armWasOn = true
+    this.throttleWasUp = false
+    this.manualDisarm = false
     this.sim.setArmed(false)
   }
 
@@ -111,6 +115,8 @@ export class FlightSession {
     this.resetInput()
     // A still-on arm switch must be cycled before the next arm, like a real FC.
     this.armWasOn = true
+    this.throttleWasUp = false
+    this.manualDisarm = false
   }
 
   /**
@@ -122,12 +128,23 @@ export class FlightSession {
     this.sim.setArmed(false)
     if (this.sim.turtle) this.sim.stopTurtle()
     this.armWasOn = true
+    this.throttleWasUp = false
+    this.manualDisarm = false
   }
 
-  /** Keyboard / UI arm toggle — switch mode only; auto mode arms by itself. */
+  /** Keyboard / UI arm toggle — toggles arming in both auto and switch modes. */
   toggleArm(): boolean {
-    if (this.armMode === 'auto') return this.sim.armed
-    return this.sim.setArmed(!this.sim.armed)
+    if (this.sim.armed) {
+      this.manualDisarm = true
+      this.throttleWasUp = false
+      return this.sim.setArmed(false)
+    }
+    const armed = this.sim.setArmed(true)
+    if (armed) {
+      this.manualDisarm = false
+      this.throttleWasUp = false
+    }
+    return armed
   }
 
   /** T: flip over (turtle mode), or cancel a flip in progress. */
@@ -179,12 +196,21 @@ export class FlightSession {
       )
       if (!this.keyboard.active && !this.touch.active && !touchMoved && moved > PAD_TAKEOVER) this.source = 'gamepad'
       if (moved > PAD_TAKEOVER || this.source === 'gamepad') Object.assign(this.lastPad, p)
-      if (this.armMode === 'switch' && this.armSwitch.binding) {
+      if (this.armSwitch.binding) {
         const on = this.armSwitch.read(raw)
         // Edges only, so Space on the keyboard is never overridden by a
         // switch that simply sits in one position.
-        if (on && !this.armWasOn) this.sim.setArmed(true)
-        if (!on && this.armWasOn) this.sim.setArmed(false)
+        if (on && !this.armWasOn) {
+          if (this.sim.setArmed(true)) {
+            this.manualDisarm = false
+            this.throttleWasUp = false
+          }
+        }
+        if (!on && this.armWasOn) {
+          if (this.sim.armed) this.manualDisarm = true
+          this.sim.setArmed(false)
+          this.throttleWasUp = false
+        }
         this.armWasOn = on
       }
       this.switchMode = this.modeSwitch.binding ? (this.modeSwitch.read(raw) ? 'angle' : 'acro') : null
@@ -209,13 +235,24 @@ export class FlightSession {
     }
 
     this.sim.setSticks(this.sticks)
-    if (
-      !this.sim.armed &&
-      !this.sim.crash &&
-      !this.sim.turtle &&
-      (this.sim.mode === 'gps' ? this.sticks.throttle > 0.56 : this.armMode === 'auto' && this.sticks.throttle < 0.05)
-    ) {
-      this.sim.setArmed(true)
+    if (this.sim.armed) {
+      this.throttleWasUp = false
+    } else if (!this.sim.crash && !this.sim.turtle) {
+      if (this.sim.mode === 'gps') {
+        if (this.sticks.throttle > 0.56) this.sim.setArmed(true)
+      } else {
+        if (this.sticks.throttle > 0.12) this.throttleWasUp = true
+        const throttleLowered =
+          this.sticks.throttle <= 0.05 &&
+          (this.throttleWasUp || (this.source === 'keyboard' && this.keyboard.throttleDown))
+        const shouldArm =
+          (this.armMode === 'auto' && this.sticks.throttle <= 0.05 && (!this.manualDisarm || throttleLowered)) ||
+          (this.armMode === 'switch' && throttleLowered)
+        if (shouldArm && this.sim.setArmed(true)) {
+          this.manualDisarm = false
+          this.throttleWasUp = false
+        }
+      }
     }
     copyVec3(this.lastPosition, this.sim.state.position)
     this.sim.step(dt, world)
