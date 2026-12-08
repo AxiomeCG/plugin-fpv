@@ -1,6 +1,7 @@
 import { sceneRegistry, useScene } from '@pascal-app/core'
 import { useEditor } from '@pascal-app/editor'
 import { clearIsolation, isIsolationActive, useViewer } from '@pascal-app/viewer'
+import * as viewerPkg from '@pascal-app/viewer'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -168,7 +169,8 @@ function prepareHost(restore: Restore): void {
  */
 function starvePointer(restore: Restore): void {
   const swallow = (e: Event) => {
-    if (e.target instanceof Element && e.target.closest(`[${FPV_UI_ATTRIBUTE}]`)) return
+    const targetEl = e.target instanceof Element ? e.target : (e.target as Node | null)?.parentElement
+    if (targetEl?.closest(`[${FPV_UI_ATTRIBUTE}]`)) return
     // Allow our own window-capture wheel listener (gimbal pitch) while still stopping canvas/editor below window.
     if (e.type === 'wheel') e.stopPropagation()
     else e.stopImmediatePropagation()
@@ -220,6 +222,7 @@ function immerse(canvas: HTMLCanvasElement, restore: Restore): void {
   for (let el = wrapper.parentElement; el && el !== document.body; el = el.parentElement) raise(el)
   restore.push(() => {
     for (const [el, style] of touched.reverse()) el.setAttribute('style', style)
+    window.dispatchEvent(new Event('resize'))
   })
 }
 
@@ -236,6 +239,9 @@ function ActiveFlight({ modelBaseUrl }: { modelBaseUrl?: string }) {
     const trace = (msg: string) => process.env.NODE_ENV !== 'production' && console.info(`[fpv] ${msg}`)
     trace('take-off: setting up')
     const restore: Restore = []
+    const holdViewerFrames = (viewerPkg as { holdViewerFrames?: (reason?: string) => () => void }).holdViewerFrames
+    const releaseHold = holdViewerFrames?.('fpv')
+    if (releaseHold) restore.push(releaseHold)
     const { gl } = get()
     const startCamera = get().camera as PerspectiveCamera
     const startControls = get().controls as {

@@ -56,6 +56,8 @@ export function FlightOverlay() {
         inset: 0,
         zIndex: OVERLAY_Z,
         pointerEvents: 'none',
+        touchAction: phase === 'flying' ? 'none' : undefined,
+        overscrollBehavior: 'none',
         outline: 'none',
         display: 'flex',
         flexDirection: 'column',

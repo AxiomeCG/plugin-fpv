@@ -138,6 +138,13 @@ declare module '@pascal-app/viewer' {
   }
   export function isIsolationActive(): boolean
   export function clearIsolation(): void
+  export function holdViewerFrames(reason?: string): () => void
+  export function requestViewerFrame(reason?: string): void
+  export function useViewerEngine(): {
+    holdFrames?: (reason?: string) => () => void
+    requestFrame?: (reason?: string) => void
+    setMaxFps?: (fps: number) => void
+  } | null
 }
 
 declare module 'react-dom' {

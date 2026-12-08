@@ -1,4 +1,5 @@
-import { useThree } from '@react-three/fiber'
+import * as viewerPkg from '@pascal-app/viewer'
+import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect } from 'react'
 
 /**
@@ -8,30 +9,99 @@ import { useEffect } from 'react'
  */
 const LIMITER_STEP = 0.02
 const BELOW_NEXT_STEP = LIMITER_STEP - 0.0005
+const FLIGHT_MAX_FPS = 120
+const DEFAULT_HOST_MAX_FPS = 50
+
+export type ViewerEngineFrameHandle = {
+  holdFrames?: (reason?: string) => () => void
+  requestFrame?: (reason?: string) => void
+  setMaxFps?: (fps: number) => void
+}
+
+type ViewerExtras = {
+  holdViewerFrames?: (reason?: string) => () => void
+  useViewerEngine?: () => ViewerEngineFrameHandle | null
+  useViewer?: {
+    getState?: () => { softwareRenderer?: boolean }
+  }
+}
 
 /**
- * Display-rate frames while flying. The Pascal viewer draws through a
- * FrameLimiter capped at 50 fps (the Editor does not forward the viewer's
- * `maxFps`), which judders against 120/144 Hz screens and adds up to 20 ms of
- * lag — fine for editing, wrong for FPV.
- *
- * The limiter keeps running: this fills in the refreshes it skips, one
- * `advance` per display frame, never two. Each rAF (queued after the
- * limiter's, so it runs second in a refresh) looks at R3F's clock: if the
- * limiter just drew, it takes that frame's time as its base and stands down;
- * otherwise it draws at base + the wall time since, capped below the
- * limiter's next grid step so time never runs backwards.
- *
- * Pausing the limiter instead (the public `renderPaused` flag) would also
- * reach display rate, but plugins read `renderPaused` as "the scene is
- * frozen": the Environment's birds, water, weather and lighthouse stopped
- * for the whole flight.
+ * Keep Pascal's on-demand `ViewerEngine` drawing continuously for flight while
+ * unlocking its 50 fps cap on hardware GPUs. Returns `managedByViewerEngine: false`
+ * on legacy `FrameLimiter`-only hosts that do not expose `ViewerEngine` or
+ * `holdViewerFrames`.
+ */
+export function attachViewerFrameHold({
+  engine,
+  holdViewerFrames,
+  softwareRenderer = false,
+}: {
+  engine: ViewerEngineFrameHandle | null | undefined
+  holdViewerFrames?: ((reason?: string) => () => void) | undefined
+  softwareRenderer?: boolean
+}): { managedByViewerEngine: boolean; release: () => void } {
+  const cleanups: Array<() => void> = []
+  let managedByViewerEngine = false
+
+  if (typeof holdViewerFrames === 'function') {
+    cleanups.push(holdViewerFrames('fpv'))
+    managedByViewerEngine = true
+  }
+  if (typeof engine?.holdFrames === 'function') {
+    cleanups.push(engine.holdFrames('fpv'))
+    managedByViewerEngine = true
+  }
+  if (engine) {
+    managedByViewerEngine = true
+    if (!softwareRenderer && typeof engine.setMaxFps === 'function') {
+      engine.setMaxFps(FLIGHT_MAX_FPS)
+      cleanups.push(() => engine.setMaxFps?.(DEFAULT_HOST_MAX_FPS))
+    }
+  }
+
+  let released = false
+  return {
+    managedByViewerEngine,
+    release: () => {
+      if (released) return
+      released = true
+      for (const cleanup of cleanups.reverse()) cleanup()
+    },
+  }
+}
+
+/**
+ * Display-rate frames while flying:
+ * - On `ViewerEngine` hosts (current Pascal editor & mobile), acquires a global
+ *   frame hold (`holdViewerFrames` + `engine.holdFrames`) and raises the engine
+ *   cap to 120 fps on hardware GPUs so on-demand rest never freezes physics or
+ *   rendering when virtual sticks are touched outside the canvas element.
+ * - On legacy R3F `FrameLimiter` hosts, fills in refreshes between 50 fps steps
+ *   with `advance(next)` without pausing `renderPaused`.
  */
 export function FrameBooster() {
   const advance = useThree((s) => s.advance)
   const clock = useThree((s) => s.clock)
+  const viewerExtras = viewerPkg as unknown as ViewerExtras
+  const engine = viewerExtras.useViewerEngine?.() ?? null
+
+  useFrame(({ invalidate }) => {
+    invalidate()
+  })
 
   useEffect(() => {
+    const softwareRenderer = Boolean(viewerExtras.useViewer?.getState?.()?.softwareRenderer)
+    const { managedByViewerEngine, release } = attachViewerFrameHold({
+      engine,
+      holdViewerFrames: viewerExtras.holdViewerFrames,
+      softwareRenderer,
+    })
+
+    if (managedByViewerEngine) {
+      return release
+    }
+
     let base = { time: clock.elapsedTime, wall: performance.now() }
     let lastDrawn = clock.elapsedTime
     let raf = 0
@@ -50,8 +120,11 @@ export function FrameBooster() {
       lastDrawn = clock.elapsedTime
     }
     raf = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(raf)
-  }, [advance, clock])
+    return () => {
+      cancelAnimationFrame(raf)
+      release()
+    }
+  }, [advance, clock, engine, viewerExtras])
 
   return null
 }
