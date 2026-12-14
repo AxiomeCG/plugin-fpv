@@ -142,7 +142,7 @@ export default function Sandbox() {
             </div>
             <p className="muted">{map.description}</p>
           </section>
-          <SettingsPanel onCalibrate={setCalibrating} />
+          <SettingsPanel session={session} onCalibrate={setCalibrating} />
           {session && <TelemetryGraph session={session} />}
         </aside>
       )}

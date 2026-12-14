@@ -1,3 +1,5 @@
+import { cross, dot, vec3 } from './math'
+import { commandForThrustFraction, thrustFractionForCommand } from './motors'
 import type { DroneProfile } from './types'
 
 /**
@@ -23,7 +25,19 @@ export function buildMixTable(profile: DroneProfile): MixTable {
     table.y[i] = -m.spin
     table.z[i] = m.x / arm
   })
-  return table
+  // The moment rows are not orthogonal on a deadcat. For each demand
+  // cancel the other two moments while preserving its on-axis gain.
+  // Eliminate motor 4 by imposing zero total differential thrust.
+  const difference = (row: MixTable['x']) => vec3(row[0] - row[3], row[1] - row[3], row[2] - row[3])
+  const isolate = (row: MixTable['x'], b: MixTable['x'], c: MixTable['x']): MixTable['x'] => {
+    const v = cross(vec3(), difference(b), difference(c))
+    const gain = dot(difference(row), v)
+    if (Math.abs(gain) < 1e-10) return row
+    const scale = row.reduce((sum, a) => sum + a * a, 0) / gain
+    return [v.x * scale, v.y * scale, v.z * scale, -(v.x + v.y + v.z) * scale]
+  }
+  const { x, y, z } = table
+  return { x: isolate(x, y, z), y: isolate(y, z, x), z: isolate(z, x, y) }
 }
 
 /**
@@ -41,6 +55,14 @@ export function mix(
   tz: number,
   out: [number, number, number, number],
 ): [number, number, number, number] {
+  mixInto(table, throttle, tx, ty, tz, out)
+  return out
+}
+
+/** Returns whether differential demand itself exceeded available range. */
+function mixInto(
+  table: MixTable, throttle: number, tx: number, ty: number, tz: number, out: MixTable['x'],
+): boolean {
   let lo = Infinity
   let hi = -Infinity
   for (let i = 0; i < 4; i++) {
@@ -58,5 +80,27 @@ export function mix(
   // Slide throttle so min(out) ≥ 0 and max(out) ≤ 1.
   const t = Math.min(Math.max(throttle, -lo), 1 - hi)
   for (let i = 0; i < 4; i++) out[i] = out[i]! + t
-  return out
+  return range > 1
+}
+
+/**
+ * Allocate differential thrust in the usable interval [Q(idle), 1].
+ * Adding PID outputs directly to ESC commands would introduce cross-axis
+ * torques when the quadratic term squares a sum of multiple demands.
+ */
+export function mixMotorCommands(
+  profile: DroneProfile, table: MixTable, hoverSlope: number,
+  throttle: number, tx: number, ty: number, tz: number, out: MixTable['x'],
+): boolean {
+  const { motorIdle: idle, thrustExpo } = profile
+  const floor = thrustFractionForCommand(idle, thrustExpo)
+  const available = 1 - floor
+  const collective = thrustFractionForCommand(idle + (1 - idle) * throttle, thrustExpo)
+  const k = hoverSlope / available
+  const saturated = mixInto(table, (collective - floor) / available, k * tx, k * ty, k * tz, out)
+  for (let i = 0; i < 4; i++) {
+    const w = commandForThrustFraction(floor + available * out[i]!, thrustExpo)
+    out[i] = Math.min(1, Math.max(0, (w - idle) / (1 - idle)))
+  }
+  return saturated
 }

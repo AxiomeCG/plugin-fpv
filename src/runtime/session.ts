@@ -6,6 +6,7 @@ import {
   KeyboardSticks,
   TouchSticks,
   pollGamepad,
+  type RawPad,
   readSticks,
   STICK_CHANNELS,
   SwitchReader,
@@ -74,7 +75,7 @@ export class FlightSession {
   private calibration: ControllerCalibration | null = null
   private readonly armSwitch = new SwitchReader(null)
   private readonly modeSwitch = new SwitchReader(null)
-  private armWasOn = false
+  private armWasOn: boolean | null = null
   private throttleWasUp = false
   private manualDisarm = false
   /** Set by `reset()`; the world gets its own reset on the next frame (it is only known there). */
@@ -96,12 +97,15 @@ export class FlightSession {
     this.padIndex = padIndex
     this.savedCalibration = calibration
     this.calibration = calibration ? structuredClone(calibration) : null
+    // Sample a newly selected pad even inside the takeover deadband,
+    // which is wider than the arming threshold.
+    if (padIndex !== null && calibration) this.source = 'gamepad'
     this.armSwitch.binding = calibration?.arm ?? null
     this.modeSwitch.binding = calibration?.angleMode ?? null
     this.armSwitch.reset()
     this.modeSwitch.reset()
     // Never inherit "armed" across a controller change.
-    this.armWasOn = true
+    this.armWasOn = null
     this.throttleWasUp = false
     this.manualDisarm = false
     this.sim.setArmed(false)
@@ -114,7 +118,7 @@ export class FlightSession {
     this.sim.reset(this.spawn.position, this.spawn.heading)
     this.resetInput()
     // A still-on arm switch must be cycled before the next arm, like a real FC.
-    this.armWasOn = true
+    this.armWasOn = null
     this.throttleWasUp = false
     this.manualDisarm = false
   }
@@ -127,7 +131,7 @@ export class FlightSession {
   hold(): void {
     this.sim.setArmed(false)
     if (this.sim.turtle) this.sim.stopTurtle()
-    this.armWasOn = true
+    this.armWasOn = null
     this.throttleWasUp = false
     this.manualDisarm = false
   }
@@ -139,6 +143,8 @@ export class FlightSession {
       this.throttleWasUp = false
       return this.sim.setArmed(false)
     }
+    // A button event can arrive between frames, after the throttle moved.
+    this.sampleInput(0)
     const armed = this.sim.setArmed(true)
     if (armed) {
       this.manualDisarm = false
@@ -169,13 +175,11 @@ export class FlightSession {
     this.touch.reset(this.cinematicInput)
     this.keyboard.sticks.throttle = this.cinematicInput ? 0.5 : 0
     Object.assign(this.sticks, this.keyboard.sticks)
+    this.sim.setSticks(this.sticks)
   }
 
-  frame(dt: number, world: FlightWorld): void {
-    if (this.worldResetPending) {
-      this.worldResetPending = false
-      world.reset?.()
-    }
+  /** Read the active source before any arming decision. A zero dt polls without slewing. */
+  private sampleInput(dt: number): RawPad | null {
     const raw = this.padIndex !== null && this.calibration ? pollGamepad(this.padIndex, this.raw) : null
     if (this.cinematicInput !== (this.sim.profile.category === 'cinematic')) this.resetInput()
     const touchMoved = this.touch.consumeMoved()
@@ -196,28 +200,7 @@ export class FlightSession {
       )
       if (!this.keyboard.active && !this.touch.active && !touchMoved && moved > PAD_TAKEOVER) this.source = 'gamepad'
       if (moved > PAD_TAKEOVER || this.source === 'gamepad') Object.assign(this.lastPad, p)
-      if (this.armSwitch.binding) {
-        const on = this.armSwitch.read(raw)
-        // Edges only, so Space on the keyboard is never overridden by a
-        // switch that simply sits in one position.
-        if (on && !this.armWasOn) {
-          if (this.sim.setArmed(true)) {
-            this.manualDisarm = false
-            this.throttleWasUp = false
-          }
-        }
-        if (!on && this.armWasOn) {
-          if (this.sim.armed) this.manualDisarm = true
-          this.sim.setArmed(false)
-          this.throttleWasUp = false
-        }
-        this.armWasOn = on
-      }
-      this.switchMode = this.modeSwitch.binding ? (this.modeSwitch.read(raw) ? 'angle' : 'acro') : null
-    } else {
-      if (this.source === 'gamepad') this.source = 'keyboard'
-      this.switchMode = null
-    }
+    } else if (this.source === 'gamepad') this.source = 'keyboard'
 
     if (this.source === 'gamepad') {
       Object.assign(this.sticks, this.padSticks)
@@ -227,6 +210,38 @@ export class FlightSession {
       Object.assign(this.sticks, this.touch.sticks)
       this.keyboard.sticks.throttle = this.sticks.throttle
     } else Object.assign(this.sticks, keys)
+    if (this.source !== 'touch' && !this.touch.active && this.touch.throttleSpring === 'held') {
+      this.touch.sticks.throttle = this.sticks.throttle
+    }
+
+    this.sim.setSticks(this.sticks)
+    return raw
+  }
+
+  frame(dt: number, world: FlightWorld): void {
+    if (this.worldResetPending) {
+      this.worldResetPending = false
+      world.reset?.()
+    }
+    const raw = this.sampleInput(dt)
+    let disarmEdge = false
+    if (raw) {
+      if (this.armSwitch.binding) {
+        const on = this.armSwitch.read(raw)
+        // The first sample only establishes state. Space and S still work
+        // when the radio is sitting off, and a switch left on must cycle.
+        if (on && this.armWasOn === false && (this.cinematicInput || this.padSticks.throttle <= 0.05)) {
+          if (this.sim.setArmed(true)) this.manualDisarm = false
+        } else if (!on && this.armWasOn === true) {
+          disarmEdge = true
+          if (this.sim.armed) this.manualDisarm = true
+          this.sim.setArmed(false)
+          this.throttleWasUp = false
+        }
+        this.armWasOn = on
+      }
+      this.switchMode = this.modeSwitch.binding ? (this.modeSwitch.read(raw) ? 'angle' : 'acro') : null
+    } else this.switchMode = null
 
     if (this.cinematicInput) {
       const rate = raw && this.source === 'gamepad' && !this.keyboard.gimbalRate
@@ -234,7 +249,7 @@ export class FlightSession {
       this.sim.nudgeGimbal(rate, dt)
     }
 
-    this.sim.setSticks(this.sticks)
+    const loweredByKey = (this.sim.armed || this.sticks.throttle <= 0.05) && this.keyboard.consumeThrottleDown()
     if (this.sim.armed) {
       this.throttleWasUp = false
     } else if (!this.sim.crash && !this.sim.turtle) {
@@ -244,7 +259,7 @@ export class FlightSession {
         if (this.sticks.throttle > 0.12) this.throttleWasUp = true
         const throttleLowered =
           this.sticks.throttle <= 0.05 &&
-          (this.throttleWasUp || (this.source === 'keyboard' && this.keyboard.throttleDown))
+          (this.throttleWasUp || (this.source === 'keyboard' && loweredByKey && !disarmEdge))
         const shouldArm =
           (this.armMode === 'auto' && this.sticks.throttle <= 0.05 && (!this.manualDisarm || throttleLowered)) ||
           (this.armMode === 'switch' && throttleLowered)

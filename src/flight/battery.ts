@@ -60,9 +60,9 @@ export class Battery {
     return this.voltage / this.spec.cells
   }
 
-  /** Motor top-speed scale for the present voltage. */
+  /** Exhaustion cuts motor power even though open-circuit voltage recovers. */
   get speedScale(): number {
-    return this.voltage / this.fullVoltage
+    return this.soc > 0 ? this.voltage / this.fullVoltage : 0
   }
 
   refill(): void {
@@ -76,9 +76,13 @@ export class Battery {
     let power = 0
     for (const w of motorSpeeds) power += w * w * w
     this.current = (this.spec.maxCurrent * power) / motorSpeeds.length
-    const drawn = (this.current * dt) / 3.6 // A·s → mAh
+    const remaining = this.soc > 0 ? this.soc * this.spec.capacity : 0
+    const drawn = Math.min(remaining, (this.current * dt) / 3.6) // A·s → mAh
     this.used += drawn
-    this.soc = Math.max(0, this.soc - drawn / this.spec.capacity)
+    if (drawn >= remaining) {
+      this.soc = 0
+      this.current = 0
+    } else this.soc -= drawn / this.spec.capacity
     this.voltage = Math.max(0, this.spec.cells * cellRestingVoltage(this.soc) - this.current * this.spec.resistance)
   }
 }

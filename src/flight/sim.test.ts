@@ -86,6 +86,44 @@ describe('hover', () => {
 })
 
 describe('stick response (acro)', () => {
+  test('a loaded pack still gives a crisp roll without accumulating large transient error', () => {
+    for (const p of PROFILES) {
+      const sim = airborne(p)
+      sim.batterySag = true
+      const throttle = hoverThrottle(p)
+      fly(sim, EMPTY_WORLD, 0.4, { throttle })
+      const target = curveRate(1, p.rates.roll)
+      let peak = 0
+      let rise = Infinity
+      fly(sim, EMPTY_WORLD, 0.3, { throttle, roll: 1 }, (t) => {
+        const fraction = -sim.state.angularVelocity.z / DEG / target
+        if (fraction >= 0.9) rise = Math.min(t + FRAME, rise)
+        peak = Math.max(peak, fraction)
+      })
+      expect(rise).toBeLessThan(p.category === 'cinematic' ? 0.11 : 0.07)
+      expect(peak).toBeLessThan(1.15)
+    }
+  })
+
+  test('zero-throttle yaw remains controllable without rolling or winding up at saturation', () => {
+    for (const p of PROFILES) {
+      const sim = airborne(p)
+      sim.batterySag = true
+      fly(sim, EMPTY_WORLD, 0.4, { throttle: hoverThrottle(p) })
+      const target = curveRate(1, p.rates.yaw)
+      let peak = 0
+      let roll = 0
+      fly(sim, EMPTY_WORLD, 0.5, { yaw: 1 }, () => {
+        const w = sim.state.angularVelocity
+        peak = Math.max(peak, -w.y / DEG)
+        roll = Math.max(roll, Math.abs(w.z) / DEG)
+      })
+      expect(roll).toBeLessThan(40)
+      expect(peak).toBeLessThan(1.2 * target)
+      expect(-sim.state.angularVelocity.y / DEG).toBeGreaterThan(0.95 * target)
+    }
+  })
+
   for (const profile of PROFILES) {
     test(`${profile.label}: full roll reaches 90 % of the setpoint quickly, without big overshoot`, () => {
       const sim = airborne(profile)
@@ -128,6 +166,22 @@ describe('stick response (acro)', () => {
 })
 
 describe('angle mode', () => {
+  test('diagonal input respects total tilt and keeps both bank and pitch', () => {
+    for (const profile of PROFILES) {
+      const sim = airborne(profile)
+      sim.mode = 'angle'
+      fly(sim, EMPTY_WORLD, 1.5, { throttle: hoverThrottle(profile), roll: 1, pitch: 1 })
+      const up = bodyAxis(sim, 0, 1, 0)
+      expect(Math.acos(up.y) / DEG).toBeCloseTo(profile.angleLimit, 0)
+      expect(up.x).toBeGreaterThan(0.3)
+      expect(up.z).toBeLessThan(-0.3)
+      // Banking still costs altitude at unchanged collective.
+      expect(sim.state.velocity.y).toBeLessThan(-0.1)
+      fly(sim, EMPTY_WORLD, 0.6, { throttle: hoverThrottle(profile) })
+      expect(bodyAxis(sim, 0, 1, 0).y).toBeGreaterThan(0.999)
+    }
+  })
+
   test('full roll settles at the angle limit, centred sticks level out', () => {
     const sim = airborne()
     sim.mode = 'angle'
@@ -151,6 +205,27 @@ describe('angle mode', () => {
 })
 
 describe('aerodynamics', () => {
+  test('negative inflow stays bounded and invertible through the descent lift cap', () => {
+    for (const profile of PROFILES) {
+      const speed = Math.sqrt(profile.mass * 9.81 / (4 * profile.maxThrustPerMotor))
+      const hover = profile.mass * 9.81 / 4
+      let previous = hover
+      let maxError = 0
+      let maxJump = 0
+      for (let i = 1; i <= 2000; i++) {
+        const inflow = -i / 100
+        const thrust = rotorThrust(profile, speed, 1, inflow)
+        const inverse = rotorSpeedForThrust(profile, 4 * thrust, 1, inflow)
+        maxError = Math.max(maxError, Math.abs(inverse - speed))
+        maxJump = Math.max(maxJump, Math.abs(thrust - previous) / hover)
+        previous = thrust
+      }
+      expect(previous / hover).toBeLessThanOrEqual(1.25 + 1e-12)
+      expect(maxJump).toBeLessThan(0.002)
+      expect(maxError).toBeLessThan(1e-10)
+    }
+  })
+
   test('ground effect: noticeable under one prop radius, gone by four', () => {
     const r = WHOOP_65.propRadius
     expect(groundEffectFactor(r, 0.5 * r, 1)).toBeGreaterThan(1.3)
@@ -206,6 +281,76 @@ describe('aerodynamics', () => {
 })
 
 describe('arming and collisions', () => {
+  test('a sustained side load does not roll a ducted frame into the wall or pin it on exit', () => {
+    const room = boxRoomWorld(vec3(-10, 0, -20), vec3(0, 20, 10))
+    for (const [p, bank] of [[WHOOP_65, 20], [CINEWHOOP_3, 10]] as const) {
+      const sim = airborne(p)
+      const { position, velocity, attitude, motorSpeed } = sim.state
+      sim.mode = 'angle'
+      const throttle = hoverThrottle(p)
+      motorSpeed.fill(Math.sqrt(p.mass * 9.81 / (4 * p.maxThrustPerMotor)))
+      Object.assign(attitude, quatFromAxisAngle(vec3(0, 0, 1), -bank * DEG))
+      position.x = -Math.max(...p.colliders.map(c => c.x * Math.cos(bank * DEG) + c.radius))
+      velocity.z = -3
+      let peak = 0
+      fly(sim, room, 1.5, { throttle, roll: bank / p.angleLimit }, () => {
+        peak = Math.max(peak, Math.acos(bodyAxis(sim, 0, 1, 0).y) / DEG)
+      })
+      expect(peak).toBeLessThan(bank + 9)
+      expect(sim.armed).toBe(true)
+      expect(sim.inContact).toBe(true)
+      expect(position.z).toBeLessThan(-1)
+      fly(sim, room, 0.5, { throttle, roll: -0.2 })
+      expect(sim.inContact).toBe(false)
+      expect(velocity.x).toBeLessThan(-0.2)
+      expect(Math.abs(sim.state.angularVelocity.z) / DEG).toBeLessThan(10)
+    }
+  })
+
+  test('both ducts take a flat wall impact regardless of collider order or slide direction', () => {
+    const room = boxRoomWorld(vec3(-10, 0, -10), vec3(0, 20, 10))
+    for (const p of [WHOOP_65, CINEWHOOP_3]) {
+      for (const colliders of [p.colliders, [...p.colliders].reverse()]) {
+        for (const slide of [0, -4, 4]) {
+          const sim = airborne({ ...p, colliders })
+          const { position, velocity, angularVelocity, motorSpeed } = sim.state
+          position.x = -Math.max(...colliders.map((c) => c.x + c.radius))
+          velocity.x = 1.5
+          velocity.z = slide
+          motorSpeed.fill(Math.sqrt(p.mass * 9.81 / (4 * p.maxThrustPerMotor)))
+          sim.setSticks({ throttle: hoverThrottle(p), roll: 0, pitch: 0, yaw: 0 })
+          sim.step(sim.dt, room)
+          expect(sim.armed).toBe(true)
+          expect(velocity.x).toBeCloseTo(-1.5 * p.restitution, 2)
+          expect(Math.abs(angularVelocity.y) / DEG).toBeLessThan(2)
+          const slipLoss = slide ? 1.5 * (1 + p.restitution) * p.friction : 0
+          expect(Math.abs(velocity.z)).toBeCloseTo(Math.abs(slide) - slipLoss, 1)
+        }
+      }
+    }
+  })
+
+  test('an isolated duct strike still imparts spin, and only normal speed trips a crash', () => {
+    const sim = airborne()
+    Object.assign(sim.state.attitude, quatFromAxisAngle(vec3(0, 1, 0), 20 * DEG))
+    sim.state.position.x = -0.048
+    sim.state.velocity.x = 1.5
+    sim.state.velocity.z = -12
+    sim.step(sim.dt, boxRoomWorld(vec3(-10, 0, -10), vec3(0, 20, 10)))
+    expect(sim.inContact).toBe(true)
+    expect(sim.armed).toBe(true)
+    expect(Math.abs(sim.state.angularVelocity.y) / DEG).toBeGreaterThan(100)
+  })
+
+  test('the armed frame rests on all four ducts without walking or rocking', () => {
+    const sim = airborne()
+    sim.state.position.y = WHOOP_65.colliders[0]!.radius
+    fly(sim, floorWorld(), 2, {})
+    const { position, angularVelocity } = sim.state
+    expect(Math.hypot(position.x, position.z)).toBeLessThan(0.0001)
+    expect(Math.hypot(angularVelocity.x, angularVelocity.y, angularVelocity.z) / DEG).toBeLessThan(0.1)
+  })
+
   test('arming is refused with throttle up', () => {
     const sim = new FlightSim(WHOOP_65)
     sim.reset(vec3(0, 1, 0))

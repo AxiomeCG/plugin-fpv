@@ -1,5 +1,6 @@
 import { dragForce, groundEffectFactor, rotorSpeedForThrust, rotorThrust } from './aero'
 import { Battery } from './battery'
+import { ContactConstraint } from './contact'
 import {
   addScaled,
   clamp,
@@ -16,13 +17,13 @@ import {
   type Vec3,
   vec3,
 } from './math'
-import { buildMixTable, type MixTable, mix } from './mixer'
-import { commandForThrustFraction, motorThrust, stepMotors } from './motors'
-import { autoGains, createPidAxis, type PidAxisState, resetPidAxis, updatePidAxis } from './pid'
+import { buildMixTable, type MixTable, mixMotorCommands } from './mixer'
+import { commandForThrustFraction, hoverThrottleForBattery, motorThrust, stepMotors } from './motors'
+import { autoGains, createPidAxis, hoverThrustSlope, type PidAxisState, resetPidAxis, updatePidAxis } from './pid'
 import { boundingRadius } from './profiles'
 import { rateSetpoint } from './rates'
 import { Telemetry } from './telemetry'
-import { applyThrottleCurve, LINEAR_THROTTLE } from './throttle'
+import { applyThrottleCurve, LINEAR_THROTTLE, stickForThrottle } from './throttle'
 import type {
   CinematicMode,
   Contact,
@@ -152,6 +153,19 @@ export class FlightSim {
   /** Stick → mixer throttle shaping (mid / expo / limit). */
   throttleCurve: ThrottleCurve = LINEAR_THROTTLE
   battery!: Battery
+
+  /** Voltage of the selected supply, including the ideal-battery setting. */
+  get packVoltage(): number {
+    return this.batterySag ? this.battery.voltage : this.battery.fullVoltage
+  }
+
+  /** Live FPV hover reference for the HUD and touch spring. No mark if unreachable. */
+  get hoverStick(): number | null {
+    if (this.profile.category === 'cinematic' || (this.batterySag && this.battery.soc <= 0)) return null
+    const output = hoverThrottleForBattery(this.profile, this.battery.soc, this.batterySag, this.gravity)
+    return output > this.throttleCurve.limit ? null : stickForThrottle(output, this.throttleCurve)
+  }
+
   /** Set when an impact exceeded the profile's crash speed; cleared by `reset`. */
   crash: CrashEvent | null = null
   /** Touching geometry during the last physics step. */
@@ -168,6 +182,7 @@ export class FlightSim {
   private readonly telemetryEvery: number
 
   private table!: MixTable
+  private hoverSlope = 0
   private accumulator = 0
   private stepCount = 0
   private readonly sticks: Sticks = { throttle: 0, roll: 0, pitch: 0, yaw: 0 }
@@ -190,10 +205,12 @@ export class FlightSim {
   private readonly gyroscopic = vec3()
   private readonly upBody = vec3()
   private readonly contact: Contact = { normal: vec3(), depth: 0 }
+  private contacts: ContactConstraint[] = []
+  private sideContactOnly = false
+  private readonly correction = vec3()
   private readonly arm = vec3()
   private readonly probe = vec3()
   private readonly r = vec3()
-  private readonly tangent = vec3()
   private readonly omegaWorld = vec3()
   private readonly pointVel = vec3()
   private readonly scratch = vec3()
@@ -226,8 +243,10 @@ export class FlightSim {
     this.profile = profile
     this.rates = rates
     this.table = buildMixTable(profile)
+    this.hoverSlope = hoverThrustSlope(profile)
     this.gains = autoGains(profile)
     this.bounding = boundingRadius(profile)
+    this.contacts = profile.colliders.map(() => new ContactConstraint())
     this.maxAccel = (profile.motors.length * profile.maxThrustPerMotor) / profile.mass
     if (this.battery?.spec !== profile.battery) this.battery = new Battery(profile.battery)
   }
@@ -350,6 +369,7 @@ export class FlightSim {
     this.armed = false
     this.crash = null
     this.inContact = false
+    this.sideContactOnly = false
     this.accumulator = 0
     this.setpoint.fill(0)
     this.resetControllers()
@@ -441,12 +461,15 @@ export class FlightSim {
   private computeTarget(): void {
     rateSetpoint(this.sticks, this.rates, this.target)
     if (this.mode !== 'angle') return
-    // Self-level: current roll / pitch from where world-up sits in the body
-    // frame (atan2 keeps it meaningful upside down, so the quad rights itself).
+    // Measure tilt as one rotation about a horizontal axis. Independent
+    // roll/pitch limits let the corners of a square gate exceed angleLimit.
     const up = rotateInverse(this.upBody, this.state.attitude, WORLD_UP)
-    const roll = Math.atan2(-up.x, up.y)
-    const pitch = Math.atan2(up.z, up.y)
-    const limit = this.profile.angleLimit * DEG
+    const horizontal = Math.hypot(up.x, up.z)
+    const tilt = Math.atan2(horizontal, up.y)
+    // Exactly inverted has no preferred axis. Roll to recover.
+    const roll = horizontal > 1e-9 ? -up.x * tilt / horizontal : tilt
+    const pitch = horizontal > 1e-9 ? up.z * tilt / horizontal : 0
+    const limit = this.profile.angleLimit * DEG / Math.max(1, Math.hypot(this.sticks.roll, this.sticks.pitch))
     const k = this.profile.angleStrength / DEG
     const maxRate = 800
     this.target[0] = clamp(k * (this.sticks.roll * limit - roll), -maxRate, maxRate)
@@ -605,6 +628,7 @@ export class FlightSim {
 
     // Sample ground effect and axial inflow up front so gpsTarget and rotor thrust share them.
     const up0 = rotate(this.upBody, s.attitude, WORLD_UP)
+    const upright = up0.y > Math.SQRT1_2
     const height = world.groundDistance ? world.groundDistance(s.position) : Infinity
     this.groundEffect = groundEffectFactor(p.propRadius, height, up0.y)
     const inflow = dot(s.velocity, up0)
@@ -622,15 +646,28 @@ export class FlightSim {
 
     // 2. Rate PID per body axis. Pilot → body: pitch ↔ −x, yaw ↔ −y, roll ↔ −z.
     const [spRoll, spPitch, spYaw] = this.setpoint
-    const integrate = this.armed && !this.inContact
-    const tx = updatePidAxis(this.gains.pitch, this.pid.x, -spPitch * DEG, w.x, dt, integrate)
-    const ty = updatePidAxis(this.gains.yaw, this.pid.y, -spYaw * DEG, w.y, dt, integrate)
-    const tz = updatePidAxis(this.gains.roll, this.pid.z, -spRoll * DEG, w.z, dt, integrate)
+    // A wall pressing on a banked duct applies sustained roll/pitch torque.
+    // Keep rejecting that load while upright. Freeze on supports, when
+    // tumbling, and for yaw against any surface that can pin the frame.
+    const active = this.armed && !this.turtle
+    const stabilize = active && (!this.inContact || (this.sideContactOnly && upright))
+    const ix = this.pid.x.integral, iy = this.pid.y.integral, iz = this.pid.z.integral
+    const tx = updatePidAxis(this.gains.pitch, this.pid.x, -spPitch * DEG, w.x, dt, stabilize)
+    const ty = updatePidAxis(this.gains.yaw, this.pid.y, -spYaw * DEG, w.y, dt, active && !this.inContact)
+    const tz = updatePidAxis(this.gains.roll, this.pid.z, -spRoll * DEG, w.z, dt, stabilize)
 
     // 3. Mixer (airmode) and motors.
     if (this.turtle) this.turtleMix(dt)
-    else if (this.armed) mix(this.table, throttle, tx, ty, tz, this.commands)
-    else {
+    else if (this.armed) {
+      const saturated = mixMotorCommands(p, this.table, this.hoverSlope, throttle, tx, ty, tz, this.commands)
+      // A collective shift still delivers all requested torque. Only stop
+      // winding up when torque was scaled, and allow each axis to unwind.
+      if (saturated) {
+        if (tx * (this.pid.x.integral - ix) > 0) this.pid.x.integral = ix
+        if (ty * (this.pid.y.integral - iy) > 0) this.pid.y.integral = iy
+        if (tz * (this.pid.z.integral - iz) > 0) this.pid.z.integral = iz
+      }
+    } else {
       this.commands.fill(0)
       this.resetControllers()
     }
@@ -689,17 +726,17 @@ export class FlightSim {
   }
 
   /**
-   * Sequential impulses, one collider sphere at a time: push the body out of
-   * the surface, then apply a normal impulse at the contact point (restitution
-   * only for real impacts, so resting contact does not jitter) and a Coulomb
-   * friction impulse capped at μ·jₙ. Because the impulse acts at the duct, not
-   * the centre, clipping a wall or landing on one duct tips the frame the way a
-   * real whoop does.
+   * Gather all contacts at the same pose and pre-impact velocity. Moving the
+   * frame after the first duct hides the other duct against a flat wall and
+   * turns even a square impact into an off-centre hit.
    */
   private resolveContacts(world: FlightWorld): boolean {
     const p = this.profile
     const s = this.state
-    let touched = false
+    let count = 0
+    let impactDetected = false
+    let supported = false
+    const correction = setVec3(this.correction, 0, 0, 0)
     for (const collider of p.colliders) {
       const arm = rotate(this.arm, s.attitude, collider)
       setVec3(this.probe, s.position.x + arm.x, s.position.y + arm.y, s.position.z + arm.z)
@@ -713,29 +750,31 @@ export class FlightSim {
       // A breakable surface (glass) may give way: fly through it, slowed.
       if (this.contact.surface !== undefined && vn < 0 && world.shatter && this.breakThrough(world, -vn)) continue
 
-      touched = true
-      addScaled(s.position, n, this.contact.depth)
-      if (vn >= 0) continue
+      if (Math.abs(n.y) >= Math.SQRT1_2) supported = true
+      // Coplanar contacts share one penetration correction.
+      const depth = this.contact.depth - dot(correction, n)
+      if (depth > 0) addScaled(correction, n, depth)
       const impact = -vn
       if (this.armed && !this.invincible && impact > p.crashSpeed) {
         this.crash = { speed: impact, normal: { x: n.x, y: n.y, z: n.z } }
         this.armed = false
         this.onCrash?.(this.crash)
       }
-      const e = impact > IMPACT_THRESHOLD ? p.restitution : 0
-      const jn = (-(1 + e) * vn) / this.inverseEffectiveMass(this.r, n)
-      this.applyImpulse(this.r, n, jn)
-
-      const vp = this.pointVelocity(this.r)
-      const vn2 = dot(vp, n)
-      const t = setVec3(this.tangent, vp.x - vn2 * n.x, vp.y - vn2 * n.y, vp.z - vn2 * n.z)
-      const slip = Math.sqrt(dot(t, t))
-      if (slip < 1e-6) continue
-      setVec3(t, t.x / slip, t.y / slip, t.z / slip)
-      const jt = Math.min(slip / this.inverseEffectiveMass(this.r, t), p.friction * jn)
-      this.applyImpulse(this.r, t, -jt)
+      const rebound = impact > IMPACT_THRESHOLD ? p.restitution * impact : 0
+      if (rebound > 0) impactDetected = true
+      this.contacts[count++]!.prepare(this.r, n, s, p, rebound)
     }
-    return touched
+    this.sideContactOnly = count > 0 && !supported
+    if (!count) return false
+    addScaled(s.position, correction, 1)
+
+    // Iterations redistribute load between the supports. A hard impact
+    // needs tighter convergence than the small impulses of resting contact.
+    const passes = impactDetected ? 40 : 6
+    for (let pass = 0; pass < passes; pass++) {
+      for (let i = 0; i < count; i++) this.contacts[i]!.solve(s, 1 / p.mass, p.friction)
+    }
+    return true
   }
 
   /**
@@ -775,34 +814,6 @@ export class FlightSim {
     )
   }
 
-  /** World-frame I⁻¹·v, via the body frame where the inertia is diagonal. */
-  private inverseInertiaWorld(out: Vec3, v: Vec3): Vec3 {
-    const I = this.profile.inertia
-    rotateInverse(out, this.state.attitude, v)
-    setVec3(out, out.x / I.x, out.y / I.y, out.z / I.z)
-    return rotate(out, this.state.attitude, out)
-  }
-
-  /** 1/m + d · ((I⁻¹ (r × d)) × r): how hard it is to change the point's speed along d. */
-  private inverseEffectiveMass(r: Vec3, d: Vec3): number {
-    cross(this.scratch, r, d)
-    this.inverseInertiaWorld(this.scratch, this.scratch)
-    cross(this.scratch, this.scratch, r)
-    return 1 / this.profile.mass + dot(d, this.scratch)
-  }
-
-  /** Impulse of magnitude `j` along unit `d`, applied at `r`. */
-  private applyImpulse(r: Vec3, d: Vec3, j: number): void {
-    const s = this.state
-    const I = this.profile.inertia
-    addScaled(s.velocity, d, j / this.profile.mass)
-    cross(this.scratch, r, d)
-    rotateInverse(this.scratch, s.attitude, this.scratch)
-    s.angularVelocity.x += (this.scratch.x * j) / I.x
-    s.angularVelocity.y += (this.scratch.y * j) / I.y
-    s.angularVelocity.z += (this.scratch.z * j) / I.z
-  }
-
   private record(): void {
     const s = this.state
     const w = s.angularVelocity
@@ -818,6 +829,6 @@ export class FlightSim {
     sample.throttle = this.sticks.throttle
     sample.speed = Math.sqrt(dot(s.velocity, s.velocity))
     sample.groundEffect = this.groundEffect
-    sample.voltage = this.battery.voltage
+    sample.voltage = this.packVoltage
   }
 }

@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test'
-import { buildMixTable, mix } from './mixer'
-import { WHOOP_65 } from './profiles'
+import { buildMixTable, mix, mixMotorCommands } from './mixer'
+import { stepMotors, thrustFractionForCommand } from './motors'
+import { hoverThrustSlope } from './pid'
+import { PROFILES, WHOOP_65 } from './profiles'
 
 const table = buildMixTable(WHOOP_65)
 const torqueOf = (out: number[]) => {
@@ -17,6 +19,47 @@ const torqueOf = (out: number[]) => {
 }
 
 describe('mixer', () => {
+  test('airmode preserves mixed torque ratios after the ESC curve at idle and full collective', () => {
+    for (const thrustExpo of [0, 0.52, 1]) {
+      const p = { ...WHOOP_65, thrustExpo }
+      const slope = hoverThrustSlope(p)
+      for (const throttle of [0, 0.05, 0.5, 1]) {
+        for (const demand of [0.08, 1]) {
+          const out: [number, number, number, number] = [0, 0, 0, 0]
+          const saturated = mixMotorCommands(p, table, slope, throttle, demand, 0, demand / 2, out)
+          expect(saturated).toBe(demand === 1)
+          expect(Math.min(...out)).toBeGreaterThanOrEqual(0)
+          expect(Math.max(...out)).toBeLessThanOrEqual(1)
+          const speeds: typeof out = [0, 0, 0, 0]
+          stepMotors(p, out, true, speeds, 1)
+          const q = speeds.map(s => s * s)
+          const torque = torqueOf(q)
+          expect(torque.x).toBeGreaterThan(0)
+          expect(torque.y).toBeCloseTo(0, 10)
+          expect(torque.z).toBeCloseTo(torque.x / 2, 10)
+          if (throttle === 0) expect(Math.min(...q)).toBeCloseTo(thrustFractionForCommand(p.motorIdle, thrustExpo), 10)
+          if (throttle === 1) expect(Math.max(...q)).toBeCloseTo(1, 10)
+        }
+      }
+    }
+  })
+
+  test('the geometry of every frame isolates all three torque axes, including deadcat yaw', () => {
+    for (const p of PROFILES) {
+      const table = buildMixTable(p)
+      for (const axis of ['x', 'y', 'z'] as const) {
+        const row = table[axis]
+        const moment = (arm: (m: typeof p.motors[number]) => number) =>
+          p.motors.reduce((sum, m, i) => sum + arm(m) * row[i]!, 0)
+        expect(moment(() => 1)).toBeCloseTo(0, 10)
+        const torque = { x: moment(m => -m.z), y: moment(m => -m.spin), z: moment(m => m.x) }
+        expect(torque[axis]).toBeGreaterThan(0)
+        torque[axis] = 0
+        expect(Math.hypot(torque.x, torque.y, torque.z)).toBeLessThan(1e-10)
+      }
+    }
+  })
+
   test('each axis command produces torque on that axis only', () => {
     const out: [number, number, number, number] = [0, 0, 0, 0]
     const tx = torqueOf(mix(table, 0.5, 0.2, 0, 0, out))

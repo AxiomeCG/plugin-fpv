@@ -7,6 +7,20 @@ const step = (kb: KeyboardSticks, seconds: number, dt = 1 / 120) => {
 }
 
 describe('KeyboardSticks', () => {
+  test('the same 300 ms throttle command has equal travel across frame rates', () => {
+    for (const hz of [20, 30, 60, 90, 120, 240]) {
+      const kb = new KeyboardSticks()
+      kb.keyDown('KeyW')
+      step(kb, 0.3, 1 / hz)
+      // 250 ms linear ramp from 0.7× to 2.3×, then 50 ms at 2.3×.
+      expect(kb.sticks.throttle).toBeCloseTo(kb.throttleRate * (0.25 * 1.5 + 0.05 * 2.3), 10)
+      kb.keyUp('KeyW')
+      kb.keyDown('KeyS')
+      step(kb, 0.3, 1 / hz)
+      expect(kb.sticks.throttle).toBeCloseTo(0, 10)
+    }
+  })
+
   test('progressive W/S ramp keeps short taps fine and sustained holds fast', () => {
     const kb = new KeyboardSticks()
     kb.sticks.throttle = 0.3

@@ -24,6 +24,73 @@ const frame = (s: FlightSession, n = 1) => {
 }
 
 describe('arming', () => {
+  test('the UI arm button rejects high touch or radio input arriving between frames', () => {
+    plugPad()
+    for (const source of ['touch', 'gamepad']) {
+      const s = new FlightSession(WHOOP_65)
+      s.armMode = 'switch'
+      if (source === 'gamepad') s.setController(0, standardGamepadCalibration('pad'))
+      frame(s)
+      if (source === 'touch') {
+        s.touch.setLeft(0, 1, true)
+        s.touch.setLeft(0, 0, false)
+      } else pad.axes[1] = -1
+      expect(s.toggleArm()).toBe(false)
+      frame(s)
+      expect(s.sim.armed).toBe(false)
+      expect(s.sticks.throttle).toBe(1)
+    }
+  })
+
+  test('a radio initially sitting off does not swallow the first S press', () => {
+    plugPad()
+    const s = new FlightSession(WHOOP_65)
+    s.armMode = 'switch'
+    s.setController(0, standardGamepadCalibration('pad'))
+    s.keyboard.keyDown('KeyS')
+    frame(s)
+    expect(s.sim.armed).toBe(true)
+  })
+
+  test('a radio arm edge checks the current throttle sample, including the first 6% of travel', () => {
+    plugPad()
+    for (const throttle of [0.055, 1]) {
+      const s = new FlightSession(WHOOP_65)
+      s.armMode = 'switch'
+      const c = standardGamepadCalibration('pad')
+      c.arm = { kind: 'axis', axis: 4, threshold: 0.5, invert: false }
+      s.setController(0, c)
+      pad.axes = [0, 1, 0, 0, 0]
+      frame(s)
+      pad.axes = [0, 1 - 2 * throttle, 0, 0, 1]
+      frame(s)
+      expect(s.sim.armed).toBe(false)
+      pad.axes = [0, 1, 0, 0, 0]
+      frame(s)
+      expect(s.sim.armed).toBe(false)
+      pad.axes[4] = 1
+      frame(s)
+      expect(s.sim.armed).toBe(true)
+    }
+  })
+
+  test('manual disarm while S is held requires a new press before rearming', () => {
+    for (const mode of ['switch', 'auto'] as const) {
+      const s = new FlightSession(WHOOP_65)
+      s.armMode = mode
+      s.keyboard.keyDown('KeyS')
+      frame(s)
+      expect(s.sim.armed).toBe(true)
+      s.toggleArm()
+      frame(s, 3)
+      expect(s.sim.armed).toBe(false)
+      s.keyboard.keyUp('KeyS')
+      s.keyboard.keyDown('KeyS')
+      frame(s)
+      expect(s.sim.armed).toBe(true)
+    }
+  })
+
   test('auto (Liftoff): arms by itself with the throttle down', () => {
     const s = new FlightSession(WHOOP_65, { position: vec3(0, 0.02, 0), heading: 0 })
     frame(s)
@@ -101,6 +168,30 @@ describe('arming', () => {
 })
 
 describe('radio + keyboard', () => {
+  test('taking over with the pitch pad preserves keyboard and radio throttle in held mode', () => {
+    plugPad()
+    for (const layout of ['mode1', 'mode2'] as const) {
+      const s = new FlightSession(WHOOP_65)
+      s.touch.setLayout(layout)
+      s.keyboard.keyDown('KeyW')
+      frame(s, 15)
+      s.keyboard.releaseAll()
+      const throttle = s.sticks.throttle
+      const pitch = layout === 'mode1' ? 'setLeft' : 'setRight'
+      s.touch[pitch](0, 0.1, true)
+      frame(s)
+      expect(s.sticks.throttle).toBe(throttle)
+      s.touch[pitch](0, 0, false)
+      frame(s)
+      s.setController(0, standardGamepadCalibration('pad'))
+      pad.axes[1] = -0.5
+      frame(s)
+      s.touch[pitch](0, 0.2, true)
+      frame(s)
+      expect(s.sticks.throttle).toBe(0.75)
+    }
+  })
+
   test('whichever was used last flies', () => {
     plugPad()
     const s = new FlightSession(WHOOP_65)

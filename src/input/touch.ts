@@ -6,11 +6,18 @@ export class TouchSticks {
   rightActive = false
   layout: 'mode2' | 'mode1' = 'mode2'
   throttleSpring: 'held' | 'center' = 'held'
-  /** Throttle position the stick springs to on release when `throttleSpring === 'center'`. */
-  centerThrottle = 0.5
+  private center = 0.5
   private moved = false
 
   get active(): boolean { return this.leftActive || this.rightActive }
+
+  /** Follow changes to the detent only while the sprung throttle is released. */
+  get centerThrottle(): number { return this.center }
+  set centerThrottle(value: number) {
+    this.center = value
+    const active = this.layout === 'mode2' ? this.leftActive : this.rightActive
+    if (this.throttleSpring === 'center' && !active) this.sticks.throttle = value
+  }
 
   consumeMoved(): boolean {
     const moved = this.moved
@@ -50,7 +57,7 @@ export class TouchSticks {
 
   setLayout(layout: 'mode2' | 'mode1'): void {
     if (this.layout === layout) return
-    this.releaseAll()
+    if (this.active) this.releaseAll()
     this.layout = layout
   }
 

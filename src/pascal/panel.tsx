@@ -7,7 +7,6 @@ import {
   ARMATTAN_PROFILES,
   CINEMATIC_PROFILES,
   type CinematicMode,
-  clamp,
   type DroneProfile,
   FPV_PROFILES,
   hoverThrottleForBattery,
@@ -253,7 +252,7 @@ function ThrottleCurvePreview({ curve, hover }: { curve: ThrottleCurve; hover: n
     return `${(s * 100).toFixed(1)},${(44 - applyThrottleCurve(s, curve) * 40).toFixed(1)}`
   }).join(' ')
   const hoverY = 44 - hover * 40
-  const reachable = hover <= curve.limit + 1e-6
+  const reachable = hover <= curve.limit
   const hoverX = reachable ? stickForThrottle(hover, curve) * 100 : null
 
   return (
@@ -283,6 +282,7 @@ function countSceneSpawns(): number {
  */
 export default function FpvPanel() {
   const phase = useFlight((s) => s.phase)
+  const session = useFlight((s) => s.session)
   const error = useFlight((s) => s.error)
   const takeOff = useFlight((s) => s.takeOff)
   const land = useFlight((s) => s.land)
@@ -300,9 +300,13 @@ export default function FpvPanel() {
   const hasRatesOverride = Object.hasOwn(state.rates, profile.id)
   const throttle = activeThrottle(state)
   const hasThrottleOverride = Object.hasOwn(state.throttle, profile.id)
-  const hover = hoverThrottleForBattery(profile, 0.65, state.batterySag)
-  const hoverReachable = hover <= throttle.limit + 1e-6
+  // The controller poll refreshes these settings once a second during flight.
+  const soc = session?.sim.profile === profile ? session.sim.battery.soc : 1
+  const empty = state.batterySag && soc <= 0
+  const hover = hoverThrottleForBattery(profile, soc, state.batterySag)
+  const hoverReachable = !empty && hover <= throttle.limit
   const hoverStick = stickForThrottle(hover, throttle)
+  const matchedMid = Math.round((hover / throttle.limit) * 100) / 100
   const tilt = activeTilt(state)
   const fov = activeFov(state)
 
@@ -568,22 +572,20 @@ export default function FpvPanel() {
                 <div className="flex flex-col gap-2 border-t border-sidebar-border/60 p-3">
                   <div className="flex items-center justify-between gap-2">
                     <span className={hoverReachable ? 'text-[11px] text-sidebar-foreground/65' : 'text-[11px] font-medium text-amber-600 dark:text-amber-400'}>
-                      {hoverReachable
+                      {empty ? 'Battery empty — R reset' : hoverReachable
                         ? `Hover at ${Math.round(hoverStick * 100)}% stick (${Math.round(hover * 100)}% thr)`
                         : `Limit below hover (${Math.round(hover * 100)}% thr needed)`}
                     </span>
                     <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          patchThrottle({
-                            mid: clamp(Math.round((hover / Math.max(0.01, throttle.limit)) * 100) / 100, 0.1, 0.8),
-                          })
-                        }
-                        className="rounded px-1.5 py-0.5 text-[10px] font-medium text-emerald-600 hover:bg-sidebar-accent dark:text-emerald-400"
-                      >
-                        Match hover
-                      </button>
+                      {!empty && matchedMid >= 0.1 && matchedMid <= 0.8 && (
+                        <button
+                          type="button"
+                          onClick={() => patchThrottle({ mid: matchedMid })}
+                          className="rounded px-1.5 py-0.5 text-[10px] font-medium text-emerald-600 hover:bg-sidebar-accent dark:text-emerald-400"
+                        >
+                          Match hover
+                        </button>
+                      )}
                       {hasThrottleOverride && (
                         <button
                           type="button"
@@ -595,7 +597,7 @@ export default function FpvPanel() {
                       )}
                     </div>
                   </div>
-                  <ThrottleCurvePreview curve={throttle} hover={hover} />
+                  {!empty && <ThrottleCurvePreview curve={throttle} hover={hover} />}
                   <RangeRow
                     label="Mid"
                     value={Math.round(throttle.mid * 100)}

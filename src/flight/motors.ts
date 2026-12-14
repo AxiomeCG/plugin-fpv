@@ -68,7 +68,8 @@ export function hoverThrottle(profile: DroneProfile, gravity = 9.81): number {
 /**
  * Free-air hover mixer throttle accounting for battery terminal voltage at
  * hover current (`I_h = maxCurrent * s_h^3`) for a given pack state of charge.
- * When `batterySag` is false, returns ideal `hoverThrottle(profile, gravity)`.
+ * Returns maximum command for a depleted pack. With sag off, returns
+ * ideal `hoverThrottle(profile, gravity)`.
  */
 export function hoverThrottleForBattery(
   profile: DroneProfile,
@@ -77,6 +78,7 @@ export function hoverThrottleForBattery(
   gravity = 9.81,
 ): number {
   if (!batterySag) return hoverThrottle(profile, gravity)
+  if (soc <= 0) return 1
   const idealY = (profile.mass * gravity) / (4 * profile.maxThrustPerMotor)
   const sh = Math.sqrt(Math.max(0, idealY))
   const b = profile.battery

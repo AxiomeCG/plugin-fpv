@@ -1,8 +1,8 @@
 import { type CSSProperties, type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from 'react'
-import { type CinematicMode, clamp, hoverThrottleForBattery, rotate, stickForThrottle, vec3 } from '../flight'
+import { type CinematicMode, clamp, rotate, vec3 } from '../flight'
 import { mapSoftThrottlePickup } from '../input'
 import type { FlightSession } from '../runtime/session'
-import { activeProfile, activeThrottle, type TouchGrip, useFpv } from '../store'
+import { activeProfile, type TouchGrip, useFpv } from '../store'
 import { useCinematicRecording } from './cinematic-hud'
 import { useFullscreen } from './fullscreen'
 import { useAnimationFrame } from './use-animation-frame'
@@ -208,6 +208,7 @@ function VirtualStick({
   // Release stick cleanly on unmount or when side/layout/session changes.
   useEffect(() => {
     return () => {
+      if (pointersRef.current.size === 0) return
       pointersRef.current.clear()
       pinchBiasRef.current = { x: 0, y: 0 }
       throttlePickupRef.current = null
@@ -264,7 +265,7 @@ function VirtualStick({
     if (prevCount === 0) {
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
       pinchBiasRef.current = { x: 0, y: 0 }
-      if (isFpv && isThrottlePad && !centerDetent) {
+      if (isFpv && isThrottlePad) {
         const cy = rect.top + rect.height / 2
         const v0 = clamp(session.touch.sticks.throttle * 2 - 1, -1, 1)
         const knobY = cy - v0 * maxR
@@ -388,11 +389,8 @@ function VirtualStick({
     }
 
     if (isFpv && isThrottle) {
-      const settings = useFpv.getState()
-      const curve = activeThrottle(settings)
-      const hoverOut = hoverThrottleForBattery(session.sim.profile, session.sim.battery.soc, settings.batterySag)
-      if (hoverOut <= curve.limit) {
-        const stick = stickForThrottle(hoverOut, curve)
+      const stick = session.sim.hoverStick
+      if (stick !== null) {
         const topPx = size / 2 - (stick * 2 - 1) * maxR
         if (hoverLineRef.current) {
           hoverLineRef.current.style.top = `${(topPx - 1).toFixed(1)}px`
@@ -403,7 +401,7 @@ function VirtualStick({
         }
       } else {
         if (hoverLineRef.current) hoverLineRef.current.style.display = 'none'
-        if (detentRef.current && centerDetent) detentRef.current.style.top = '50%'
+        if (detentRef.current && centerDetent) detentRef.current.style.top = `${size / 2}px`
       }
     }
   })
@@ -659,7 +657,7 @@ function VirtualStick({
             style={{
               position: 'absolute',
               left: '50%',
-              top: isFpv && hoverTop !== null ? hoverTop : '50%',
+              top: isFpv ? hoverTop ?? half : '50%',
               width: isFpv ? 16 : 22,
               height: isFpv ? 16 : 22,
               marginLeft: isFpv ? -8 : -11,
@@ -893,8 +891,6 @@ export function ControllerDeck({
   const gimbalPointerRef = useRef<number | null>(null)
 
   const profile = useFpv((s) => activeProfile(s))
-  const throttleCurve = useFpv((s) => activeThrottle(s))
-  const batterySag = useFpv((s) => s.batterySag)
   const stickLayout = useFpv((s) => s.stickLayout)
   const throttleSpring = useFpv((s) => s.touchThrottleSpring)
   const touchGrip = useFpv((s) => s.touchGrip)
@@ -965,9 +961,7 @@ export function ControllerDeck({
 
   const cinematic = profile.category === 'cinematic'
   const isMode2 = stickLayout === 'mode2'
-  const hoverOutput = hoverThrottleForBattery(profile, session.sim.battery.soc, batterySag)
-  const hover =
-    cinematic || hoverOutput > throttleCurve.limit ? null : stickForThrottle(hoverOutput, throttleCurve)
+  const hover = session.sim.hoverStick
 
   const leftVert = cinematic ? (isMode2 ? 'ALT' : 'FWD') : isMode2 ? 'THR' : 'PITCH'
   const rightVert = cinematic ? (isMode2 ? 'FWD' : 'ALT') : isMode2 ? 'PITCH' : 'THR'
@@ -1504,8 +1498,6 @@ export function TouchControls({ session, enabled }: { session: FlightSession; en
   const armBtnRef = useRef<HTMLButtonElement>(null)
 
   const profile = useFpv((s) => activeProfile(s))
-  const throttleCurve = useFpv((s) => activeThrottle(s))
-  const batterySag = useFpv((s) => s.batterySag)
   const stickLayout = useFpv((s) => s.stickLayout)
   const throttleSpring = useFpv((s) => s.touchThrottleSpring)
   const touchGrip = useFpv((s) => s.touchGrip)
@@ -1547,9 +1539,7 @@ export function TouchControls({ session, enabled }: { session: FlightSession; en
 
   const cinematic = profile.category === 'cinematic'
   const padSize = Math.round(clamp(Math.min(size.w, size.h) * 0.3, 114, 156))
-  const hoverOutput = hoverThrottleForBattery(profile, session.sim.battery.soc, batterySag)
-  const hover =
-    cinematic || hoverOutput > throttleCurve.limit ? null : stickForThrottle(hoverOutput, throttleCurve)
+  const hover = session.sim.hoverStick
   const isMode2 = stickLayout === 'mode2'
 
   const leftVert = cinematic ? (isMode2 ? 'ALT' : 'FWD') : isMode2 ? 'THR' : 'PITCH'

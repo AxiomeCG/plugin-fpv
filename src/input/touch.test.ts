@@ -36,6 +36,33 @@ test('switching layout cancels active gestures against previous mapping', () => 
   expect(t.sticks.pitch).toBe(0)
 })
 
+test('switching layout while idle does not request control from the radio', () => {
+  const t = new TouchSticks()
+  t.setLayout('mode1')
+  expect(t.consumeMoved()).toBe(false)
+})
+
+test('a changing hover detent follows a released spring only, in either layout', () => {
+  for (const layout of ['mode1', 'mode2'] as const) {
+    const t = new TouchSticks()
+    t.layout = layout
+    const throttle = layout === 'mode1' ? 'setRight' : 'setLeft'
+    t.throttleSpring = 'center'
+    t.centerThrottle = 0.21
+    t[throttle](0, 0, false)
+    t.centerThrottle = 0.32
+    expect(t.sticks.throttle).toBe(0.32)
+    t[throttle](0, -0.8, true)
+    t.centerThrottle = 0.45
+    expect(t.sticks.throttle).toBeCloseTo(0.1)
+    t[throttle](0, 0, false)
+    expect(t.sticks.throttle).toBe(0.45)
+    t.throttleSpring = 'held'
+    t.centerThrottle = 0.5
+    expect(t.sticks.throttle).toBe(0.45)
+  }
+})
+
 test('center-spring throttle respects custom centerThrottle while defaulting to 0.5', () => {
   const t = new TouchSticks()
   expect(t.centerThrottle).toBe(0.5)

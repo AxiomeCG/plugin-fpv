@@ -3,6 +3,13 @@ import { buildMixTable } from './mixer'
 import { hoverThrottle } from './motors'
 import type { DroneProfile, PidAxisGains, PidGains } from './types'
 
+/** dQ/dcommand at hover. Mixer and controller must use the same linearisation. */
+export function hoverThrustSlope(profile: DroneProfile, gravity = 9.81): number {
+  const w = profile.motorIdle + (1 - profile.motorIdle) * hoverThrottle(profile, gravity)
+  const e = clamp(profile.thrustExpo ?? 1, 0, 1)
+  return (1 - e + 2 * e * w) * (1 - profile.motorIdle)
+}
+
 /**
  * Plant gain per body axis: angular acceleration (rad/s²) produced by a unit
  * mixer command, linearised around hover. Pure geometry + motor data, so the
@@ -10,11 +17,7 @@ import type { DroneProfile, PidAxisGains, PidGains } from './types'
  */
 export function plantGains(profile: DroneProfile, gravity = 9.81): { x: number; y: number; z: number } {
   const table = buildMixTable(profile)
-  const hover = hoverThrottle(profile, gravity)
-  const w = profile.motorIdle + (1 - profile.motorIdle) * hover
-  const e = clamp(profile.thrustExpo ?? 1, 0, 1)
-  // dT/dcommand = dT/dw · dw/dcommand = Tmax · (1 − e + 2·e·w) · (1 − idle)
-  const g = profile.maxThrustPerMotor * (1 - e + 2 * e * w) * (1 - profile.motorIdle)
+  const g = profile.maxThrustPerMotor * hoverThrustSlope(profile, gravity)
   let x = 0
   let y = 0
   let z = 0
@@ -42,7 +45,9 @@ export function autoGains(profile: DroneProfile, options: { damping?: number; dS
     const d = dShare / K
     const p = ((1 + dShare) * (1 + dShare)) / (4 * zeta * zeta * tau * K)
     const wn = Math.sqrt((K * p) / tau)
-    return { p, d, i: p * 0.2 * wn, ff: 0.7 / K }
+    // Keep the PI zero a decade below the rate-loop frequency. A faster
+    // integrator stores the motor lag during a snap and overshoots on release.
+    return { p, d, i: p * 0.1 * wn, ff: 0.7 / K }
   }
   // Pilot axes ← body axes: pitch ↔ x, yaw ↔ y, roll ↔ z.
   return { pitch: axis(k.x), yaw: axis(k.y), roll: axis(k.z) }

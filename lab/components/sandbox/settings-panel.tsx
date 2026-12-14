@@ -7,8 +7,8 @@ import {
   activeTilt,
   applyThrottleCurve,
   CINEMATIC_PROFILES,
-  clamp,
   curveRate,
+  type FlightSession,
   FPV_PROFILES,
   hoverThrottleForBattery,
   listGamepads,
@@ -109,9 +109,9 @@ function CurveEditor({ axis, curve, onChange }: { axis: Axis; curve: RateCurve; 
             min={10}
             max={1000}
             step={10}
-            onChange={(centerSensitivity) => onChange({ ...curve, centerSensitivity })}
+            onChange={(centerSensitivity) => onChange({ ...curve, centerSensitivity, maxRate: Math.max(curve.maxRate, centerSensitivity) })}
           />
-          <NumberField label="Max °/s" value={curve.maxRate} min={10} max={1998} step={10} onChange={(maxRate) => onChange({ ...curve, maxRate })} />
+          <NumberField label="Max °/s" value={curve.maxRate} min={curve.centerSensitivity} max={1998} step={10} onChange={(maxRate) => onChange({ ...curve, maxRate })} />
           <NumberField label="Expo" value={curve.expo} min={0} max={1} step={0.01} onChange={(expo) => onChange({ ...curve, expo })} />
         </div>
       )}
@@ -133,7 +133,7 @@ function ThrottlePreview({ curve, hover }: { curve: ThrottleCurve; hover: number
     return `${(s * 100).toFixed(1)},${(100 - applyThrottleCurve(s, curve) * 100).toFixed(1)}`
   }).join(' ')
   const hoverY = 100 - hover * 100
-  const reachable = hover <= curve.limit + 1e-6
+  const reachable = hover <= curve.limit
   const hoverX = reachable ? stickForThrottle(hover, curve) * 100 : null
   return (
     <svg className="curve-preview" viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Throttle curve">
@@ -176,7 +176,7 @@ function Slider(props: {
   )
 }
 
-export function SettingsPanel({ onCalibrate }: { onCalibrate: (view: CalibrationView) => void }) {
+export function SettingsPanel({ session, onCalibrate }: { session?: FlightSession | null; onCalibrate: (view: CalibrationView) => void }) {
   const settings = useFpv()
   const profile = activeProfile(settings)
   const cinematic = profile.category === 'cinematic'
@@ -191,8 +191,11 @@ export function SettingsPanel({ onCalibrate }: { onCalibrate: (view: Calibration
   }
   const setAxis = (axis: Axis, curve: RateCurve) => settings.setRates(profile.id, { ...rates, [axis]: curve })
   const throttle = activeThrottle(settings)
-  const hover = hoverThrottleForBattery(profile, 0.65, settings.batterySag)
-  const matchedMid = clamp(Math.round((hover / Math.max(0.01, throttle.limit)) * 100) / 100, 0.1, 0.8)
+  // The controller poll refreshes these settings once a second during flight.
+  const soc = session?.sim.profile === profile ? session.sim.battery.soc : 1
+  const empty = settings.batterySag && soc <= 0
+  const hover = hoverThrottleForBattery(profile, soc, settings.batterySag)
+  const matchedMid = Math.round((hover / throttle.limit) * 100) / 100
   const setThrottle = (patch: Partial<ThrottleCurve>) => settings.setThrottle(profile.id, { ...throttle, ...patch })
 
   const activePresetId =
@@ -368,9 +371,9 @@ export function SettingsPanel({ onCalibrate }: { onCalibrate: (view: Calibration
                 Reset
               </button>
             </header>
-            <ThrottlePreview curve={throttle} hover={hover} />
+            {!empty && <ThrottlePreview curve={throttle} hover={hover} />}
             <small className="hint">
-              {hover <= throttle.limit + 1e-6
+              {empty ? 'Battery empty — R reset' : hover <= throttle.limit
                 ? `Hover at ${Math.round(stickForThrottle(hover, throttle) * 100)} % stick (${Math.round(hover * 100)} % thr)`
                 : `Limit below hover (${Math.round(hover * 100)} % thr needed)`}
             </small>
@@ -384,12 +387,11 @@ export function SettingsPanel({ onCalibrate }: { onCalibrate: (view: Calibration
               format={(v) => `${Math.round(v * 100)} %`}
               onChange={(mid) => setThrottle({ mid })}
             />
-            <button
-              type="button"
-              onClick={() => setThrottle({ mid: matchedMid })}
-            >
-              Match hover ({Math.round(matchedMid * 100)} % stick)
-            </button>
+            {!empty && matchedMid >= 0.1 && matchedMid <= 0.8 && (
+              <button type="button" onClick={() => setThrottle({ mid: matchedMid })}>
+                Match hover ({Math.round(matchedMid * 100)} % stick)
+              </button>
+            )}
             <Slider
               label="Expo"
               hint="Flattens the curve around Mid: finer altitude control, softer punch."

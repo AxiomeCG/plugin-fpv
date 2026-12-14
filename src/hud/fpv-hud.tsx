@@ -1,9 +1,8 @@
 import { type CSSProperties, type RefObject, useEffect, useMemo, useRef, useState } from 'react'
 import { distortPoint } from '../camera/lens'
-import { hoverThrottleForBattery, stickForThrottle } from '../flight'
 import { lapClock } from '../race/race'
 import type { FlightSession } from '../runtime/session'
-import { activeProfile, activeThrottle, activeTilt, useFpv } from '../store'
+import { activeTilt, useFpv } from '../store'
 import { useFullscreen } from './fullscreen'
 import { heading, projectHorizon } from './horizon'
 import { useTouchEnabled } from './touch-controls'
@@ -140,14 +139,7 @@ export function FpvHud({
 }) {
   const autoTouch = useTouchEnabled()
   const showTouch = touchActive ?? autoTouch
-  const profile = useFpv((s) => activeProfile(s))
-  const throttleCurve = useFpv((s) => activeThrottle(s))
-  const batterySag = useFpv((s) => s.batterySag)
-  const hoverOutput = hoverThrottleForBattery(profile, session.sim.battery.soc, batterySag)
-  const hoverStick =
-    profile.category === 'cinematic' || hoverOutput > throttleCurve.limit
-      ? null
-      : stickForThrottle(hoverOutput, throttleCurve)
+  const hoverStick = session.sim.hoverStick
   const { isFullscreen, toggleFullscreen } = useFullscreen()
   const root = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ w: 800, h: 600 })
@@ -238,9 +230,10 @@ export function FpvHud({
 
     // Battery chip.
     const battery = sim.battery
-    const cell = battery.cellVoltage
-    const tone = sim.batterySag && cell < LAND_CELL ? RED : sim.batterySag && cell < WARN_CELL ? AMBER : INK
-    setText(refs.volt.current, `${battery.voltage.toFixed(battery.spec.cells > 1 ? 1 : 2)} V`)
+    const cell = sim.packVoltage / battery.spec.cells
+    const empty = sim.batterySag && battery.soc <= 0
+    const tone = empty || cell < LAND_CELL ? RED : cell < WARN_CELL ? AMBER : INK
+    setText(refs.volt.current, `${sim.packVoltage.toFixed(battery.spec.cells > 1 ? 1 : 2)} V`)
     setStyle(refs.volt.current, 'color', tone)
     setStyle(refs.fuel.current, 'width', `${Math.max(0, Math.min(1, battery.soc)) * 100}%`)
     setStyle(refs.fuel.current, 'background', tone === INK ? EMERALD : tone)
@@ -286,13 +279,15 @@ export function FpvHud({
       ? `Crash · ${sim.crash.speed.toFixed(1)} m/s — R reset · T flip`
       : sim.turtle
         ? 'Turtle — flipping over'
-        : !sim.armed
-          ? session.armMode === 'auto'
-            ? 'Throttle down to arm'
-            : 'Disarmed — throttle down, arm switch, or Space'
-          : sim.batterySag && cell < LAND_CELL
-            ? 'Battery low — land now'
-            : ''
+        : empty
+          ? 'Battery empty — R reset'
+          : !sim.armed
+            ? session.armMode === 'auto'
+              ? 'Throttle down to arm'
+              : 'Disarmed — throttle down, arm switch, or Space'
+            : cell < LAND_CELL
+              ? 'Battery low — land now'
+              : ''
     setText(refs.status.current, status)
     setStyle(refs.status.current, 'display', status ? 'flex' : 'none')
     setStyle(refs.status.current, 'color', sim.crash || status.startsWith('Battery') ? RED : INK)
@@ -317,10 +312,9 @@ export function FpvHud({
     refs.left.current?.setAttribute('transform', `translate(${st.yaw * reach} ${-(st.throttle * 2 - 1) * reach})`)
     refs.right.current?.setAttribute('transform', `translate(${st.roll * reach} ${-st.pitch * reach})`)
     if (refs.hoverLine.current) {
-      const curve = activeThrottle(settings)
-      const hoverOut = hoverThrottleForBattery(sim.profile, sim.battery.soc, settings.batterySag)
-      if (sim.profile.category !== 'cinematic' && hoverOut <= curve.limit) {
-        const y = box / 2 - (stickForThrottle(hoverOut, curve) * 2 - 1) * reach
+      const stick = sim.hoverStick
+      if (stick !== null) {
+        const y = box / 2 - (stick * 2 - 1) * reach
         refs.hoverLine.current.setAttribute('y1', y.toFixed(1))
         refs.hoverLine.current.setAttribute('y2', y.toFixed(1))
         refs.hoverLine.current.style.display = ''
@@ -446,7 +440,7 @@ export function FpvHud({
               <rect width={box} height={box} rx={12 * u} fill="rgba(13,13,15,0.72)" stroke="rgba(255,255,255,0.12)" />
               <line x1={box / 2} y1={8 * u} x2={box / 2} y2={box - 8 * u} stroke={FAINT} strokeWidth={1 * u} />
               <line x1={8 * u} y1={box / 2} x2={box - 8 * u} y2={box / 2} stroke={FAINT} strokeWidth={1 * u} />
-              {i === 0 && profile.category !== 'cinematic' && (
+              {i === 0 && (
                 <line
                   ref={refs.hoverLine}
                   x1={10 * u}
